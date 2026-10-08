@@ -1,0 +1,326 @@
+import '../../../core/utils/json_utils.dart';
+import 'delivery_models.dart';
+
+abstract final class AttemptStatus {
+  static const inProgress = 'IN_PROGRESS';
+  static const success = 'SUCCESS';
+  static const partialSuccess = 'PARTIAL_SUCCESS';
+  static const failed = 'FAILED';
+  static const cancelled = 'CANCELLED';
+}
+
+abstract final class IncidentStatus {
+  static const open = 'OPEN';
+  static const resolved = 'RESOLVED';
+}
+
+List<T> _list<T>(Object? raw, T Function(Map<String, dynamic>) parse) =>
+    raw is List ? raw.whereType<Map<String, dynamic>>().map(parse).toList(growable: false) : const [];
+
+/// Where the goods go. The coordinates, when the farmer saved them, open a map exactly on the field.
+class DeliveryAddress {
+  const DeliveryAddress({
+    this.recipientName,
+    this.recipientPhone,
+    this.addressLine,
+    this.ward,
+    this.district,
+    this.province,
+    this.latitude,
+    this.longitude,
+  });
+
+  final String? recipientName;
+  final String? recipientPhone;
+  final String? addressLine;
+  final String? ward;
+  final String? district;
+  final String? province;
+  final double? latitude;
+  final double? longitude;
+
+  /// `Ấp 2, Xã Thới Đông, Thới Lai, Cần Thơ`: the parts that are filled in, in reading order.
+  String get fullAddress =>
+      [addressLine, ward, district, province].where((p) => p != null && p.trim().isNotEmpty).join(', ');
+
+  bool get hasCoordinates => latitude != null && longitude != null;
+
+  factory DeliveryAddress.fromJson(Map<String, dynamic> json) => DeliveryAddress(
+        recipientName: asStringOrNull(json['recipientName']),
+        recipientPhone: asStringOrNull(json['recipientPhone']),
+        addressLine: asStringOrNull(json['addressLine']),
+        ward: asStringOrNull(json['ward']),
+        district: asStringOrNull(json['district']),
+        province: asStringOrNull(json['province']),
+        latitude: asDoubleOrNull(json['latitude']),
+        longitude: asDoubleOrNull(json['longitude']),
+      );
+}
+
+/// A lot the goods of one line come from. A lot the store swapped out (`RELEASED`) stays in the list as history.
+class DeliveryAllocation {
+  const DeliveryAllocation({
+    required this.id,
+    required this.inventoryLotId,
+    required this.allocatedBaseQuantity,
+    required this.deliveredBaseQuantity,
+    required this.releasedBaseQuantity,
+    required this.status,
+    this.lotNumber,
+    this.expiryDate,
+  });
+
+  static const released = 'RELEASED';
+
+  final String id;
+  final String inventoryLotId;
+  final String? lotNumber;
+  final DateTime? expiryDate;
+  final int allocatedBaseQuantity;
+  final int deliveredBaseQuantity;
+  final int releasedBaseQuantity;
+  final String status;
+
+  bool get isReleased => status == released;
+
+  /// What of this lot is still to be delivered on this trip.
+  int get openBaseQuantity {
+    final open = allocatedBaseQuantity - deliveredBaseQuantity - releasedBaseQuantity;
+    return open < 0 ? 0 : open;
+  }
+
+  factory DeliveryAllocation.fromJson(Map<String, dynamic> json) => DeliveryAllocation(
+        id: asString(json['id']),
+        inventoryLotId: asString(json['inventoryLotId']),
+        lotNumber: asStringOrNull(json['lotNumber']),
+        expiryDate: asDateTime(json['expiryDate']),
+        allocatedBaseQuantity: asInt(json['allocatedBaseQuantity']),
+        deliveredBaseQuantity: asInt(json['deliveredBaseQuantity']),
+        releasedBaseQuantity: asInt(json['releasedBaseQuantity']),
+        status: asString(json['status']),
+      );
+}
+
+/// One product line of a delivery. Quantities named `...BaseQuantity` are in the smallest unit (e.g. packs); the line
+/// is sold in [packagingName] (e.g. a box of 10 packs), [conversionToBase] base units each.
+class DeliveryLine {
+  const DeliveryLine({
+    required this.id,
+    required this.orderItemId,
+    required this.productName,
+    required this.packagingName,
+    required this.plannedQuantity,
+    required this.plannedBaseQuantity,
+    required this.deliveredBaseQuantity,
+    required this.remainingBaseQuantity,
+    required this.status,
+    required this.allocations,
+    this.sku,
+  });
+
+  final String id;
+  final String orderItemId;
+  final String? sku;
+  final String productName;
+  final String packagingName;
+  final int plannedQuantity;
+  final int plannedBaseQuantity;
+  final int deliveredBaseQuantity;
+  final int remainingBaseQuantity;
+  final String status;
+  final List<DeliveryAllocation> allocations;
+
+  /// Base units in one [packagingName]; 1 when the line has no quantity yet.
+  int get conversionToBase => plannedQuantity > 0 ? (plannedBaseQuantity / plannedQuantity).round() : 1;
+
+  /// What is left to deliver, counted in [packagingName].
+  int get remainingQuantity => (remainingBaseQuantity / conversionToBase).round();
+
+  /// The lots in use now (the swapped-out ones are history).
+  List<DeliveryAllocation> get activeAllocations => allocations.where((a) => !a.isReleased).toList(growable: false);
+
+  factory DeliveryLine.fromJson(Map<String, dynamic> json) => DeliveryLine(
+        id: asString(json['id']),
+        orderItemId: asString(json['orderItemId']),
+        sku: asStringOrNull(json['sku']),
+        productName: asString(json['productName']),
+        packagingName: asString(json['packagingName']),
+        plannedQuantity: asInt(json['plannedQuantity']),
+        plannedBaseQuantity: asInt(json['plannedBaseQuantity']),
+        deliveredBaseQuantity: asInt(json['deliveredBaseQuantity']),
+        remainingBaseQuantity: asInt(json['remainingBaseQuantity']),
+        status: asString(json['status']),
+        allocations: _list(json['allocations'], DeliveryAllocation.fromJson),
+      );
+}
+
+/// What one lot carried on an attempt and how much of it arrived.
+class DeliveryAttemptItem {
+  const DeliveryAttemptItem({
+    required this.allocationId,
+    required this.attemptedBaseQuantity,
+    required this.deliveredBaseQuantity,
+    required this.failedBaseQuantity,
+    this.lotNumber,
+  });
+
+  final String allocationId;
+  final String? lotNumber;
+  final int attemptedBaseQuantity;
+  final int deliveredBaseQuantity;
+  final int failedBaseQuantity;
+
+  factory DeliveryAttemptItem.fromJson(Map<String, dynamic> json) => DeliveryAttemptItem(
+        allocationId: asString(json['allocationId']),
+        lotNumber: asStringOrNull(json['lotNumber']),
+        attemptedBaseQuantity: asInt(json['attemptedBaseQuantity']),
+        deliveredBaseQuantity: asInt(json['deliveredBaseQuantity']),
+        failedBaseQuantity: asInt(json['failedBaseQuantity']),
+      );
+}
+
+/// One try at handing the goods over (a delivery can take several).
+class DeliveryAttempt {
+  const DeliveryAttempt({
+    required this.id,
+    required this.attemptNumber,
+    required this.status,
+    required this.items,
+    this.startedAt,
+    this.completedAt,
+    this.receiverName,
+    this.proofImageUrl,
+    this.failureReasonCode,
+    this.note,
+  });
+
+  final String id;
+  final int attemptNumber;
+  final String status;
+  final DateTime? startedAt;
+  final DateTime? completedAt;
+  final String? receiverName;
+  final String? proofImageUrl;
+  final String? failureReasonCode;
+  final String? note;
+  final List<DeliveryAttemptItem> items;
+
+  bool get isInProgress => status == AttemptStatus.inProgress;
+
+  factory DeliveryAttempt.fromJson(Map<String, dynamic> json) => DeliveryAttempt(
+        id: asString(json['id']),
+        attemptNumber: asInt(json['attemptNumber']),
+        status: asString(json['status']),
+        startedAt: asDateTime(json['startedAt']),
+        completedAt: asDateTime(json['completedAt']),
+        receiverName: asStringOrNull(json['receiverName']),
+        proofImageUrl: asStringOrNull(json['proofImageUrl']),
+        failureReasonCode: asStringOrNull(json['failureReasonCode']),
+        note: asStringOrNull(json['note']),
+        items: _list(json['items'], DeliveryAttemptItem.fromJson),
+      );
+}
+
+/// `GET /api/deliveries/{id}`: the full delivery with its lines, lots and attempts. Every action on a delivery answers
+/// with this, so the screen swaps its state for the answer.
+class Delivery {
+  const Delivery({
+    required this.id,
+    required this.deliveryNumber,
+    required this.orderId,
+    required this.orderNumber,
+    required this.status,
+    required this.address,
+    required this.items,
+    required this.attempts,
+    this.assignedTo,
+    this.scheduledAt,
+    this.dispatchedAt,
+    this.completedAt,
+    this.note,
+    this.cancelReason,
+  });
+
+  final String id;
+  final String deliveryNumber;
+  final String orderId;
+  final String orderNumber;
+  final String status;
+  final AssignedStaff? assignedTo;
+  final DeliveryAddress address;
+  final DateTime? scheduledAt;
+  final DateTime? dispatchedAt;
+  final DateTime? completedAt;
+  final String? note;
+  final String? cancelReason;
+  final List<DeliveryLine> items;
+  final List<DeliveryAttempt> attempts;
+
+  /// The attempt the driver is making right now, if any (a delivery has at most one).
+  DeliveryAttempt? get activeAttempt {
+    for (final attempt in attempts) {
+      if (attempt.isInProgress) return attempt;
+    }
+    return null;
+  }
+
+  factory Delivery.fromJson(Map<String, dynamic> json) {
+    final staff = json['assignedTo'];
+    final address = json['deliveryAddress'];
+    return Delivery(
+      id: asString(json['id']),
+      deliveryNumber: asString(json['deliveryNumber']),
+      orderId: asString(json['orderId']),
+      orderNumber: asString(json['orderNumber']),
+      status: asString(json['status']),
+      assignedTo: staff is Map<String, dynamic> ? AssignedStaff.fromJson(staff) : null,
+      address: address is Map<String, dynamic> ? DeliveryAddress.fromJson(address) : const DeliveryAddress(),
+      scheduledAt: asDateTime(json['scheduledAt']),
+      dispatchedAt: asDateTime(json['dispatchedAt']),
+      completedAt: asDateTime(json['completedAt']),
+      note: asStringOrNull(json['note']),
+      cancelReason: asStringOrNull(json['cancelReason']),
+      items: _list(json['items'], DeliveryLine.fromJson),
+      attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
+    );
+  }
+}
+
+/// A problem the driver reported on the road (torn bag, refused delivery, ...).
+class DeliveryIncident {
+  const DeliveryIncident({
+    required this.id,
+    required this.incidentType,
+    required this.description,
+    required this.status,
+    this.affectedBaseQuantity,
+    this.evidenceImageUrl,
+    this.resolutionType,
+    this.resolutionNote,
+    this.reportedAt,
+  });
+
+  final String id;
+  final String incidentType;
+  final String description;
+  final String status;
+  final int? affectedBaseQuantity;
+  final String? evidenceImageUrl;
+  final String? resolutionType;
+  final String? resolutionNote;
+  final DateTime? reportedAt;
+
+  bool get isOpen => status == IncidentStatus.open;
+
+  factory DeliveryIncident.fromJson(Map<String, dynamic> json) => DeliveryIncident(
+        id: asString(json['id']),
+        incidentType: asString(json['incidentType']),
+        description: asString(json['description']),
+        status: asString(json['status']),
+        affectedBaseQuantity: json['affectedBaseQuantity'] == null ? null : asInt(json['affectedBaseQuantity']),
+        evidenceImageUrl: asStringOrNull(json['evidenceImageUrl']),
+        resolutionType: asStringOrNull(json['resolutionType']),
+        resolutionNote: asStringOrNull(json['resolutionNote']),
+        reportedAt: asDateTime(json['reportedAt']),
+      );
+}

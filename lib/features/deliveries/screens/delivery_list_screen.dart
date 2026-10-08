@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
@@ -9,6 +10,7 @@ import '../../../core/labels/status_label.dart';
 import '../../../core/utils/vn_time.dart';
 import '../../../core/widgets/error_retry_view.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../router/app_router.dart';
 import '../data/delivery_labels.dart';
 import '../data/delivery_models.dart';
 import '../providers/delivery_providers.dart';
@@ -242,7 +244,8 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
                           onRetry: () => ref.read(deliveryListProvider(_query).notifier).loadMore(),
                         );
                       }
-                      return DeliveryCard(delivery: state.items[index]);
+                      final item = state.items[index];
+                      return DeliveryCard(delivery: item, onTap: () => context.push(AppRoutes.deliveryDetailPath(item.id)));
                     },
                   ),
                 );

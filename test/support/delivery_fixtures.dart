@@ -1,4 +1,6 @@
+import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/network/paged.dart';
+import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
 
@@ -59,6 +61,16 @@ class FakeDeliveryRepository implements DeliveryRepository {
 
   final calls = <Map<String, Object?>>[];
 
+  /// The full deliveries the "server" has, by id (`GET /api/deliveries/{id}`); an id that is not here answers 404.
+  final Map<String, Delivery> details = {};
+
+  /// The incidents of each delivery. An id mapped to `null` makes that request fail.
+  final Map<String, List<DeliveryIncident>?> incidentsById = {};
+
+  /// What `POST /attempts` does besides being recorded (a test uses it to change `details`, or to fail).
+  Future<void> Function(String id)? onStartAttempt;
+  final startedAttempts = <String>[];
+
   Iterable<Map<String, Object?>> callsFor(String status) => calls.where((c) => c['status'] == status);
 
   @override
@@ -93,6 +105,35 @@ class FakeDeliveryRepository implements DeliveryRepository {
     final start = (page - 1) * pageSize;
     final items = start >= all.length ? <DeliveryListItem>[] : all.skip(start).take(pageSize).toList();
     return Paged(items: items, page: page, pageSize: pageSize, totalCount: all.length);
+  }
+
+  @override
+  Future<Delivery> detail(String id) async {
+    calls.add({'detail': id});
+    if (error != null) throw error!;
+    final found = details[id];
+    if (found == null) {
+      throw const AppException(kind: AppErrorKind.notFound, message: 'Không tìm thấy dữ liệu.', statusCode: 404);
+    }
+    return found;
+  }
+
+  @override
+  Future<List<DeliveryIncident>> incidents(String id) async {
+    calls.add({'incidents': id});
+    final list = incidentsById[id];
+    if (list == null && incidentsById.containsKey(id)) {
+      throw const AppException(kind: AppErrorKind.server, message: 'Lỗi máy chủ.', statusCode: 500);
+    }
+    return list ?? const [];
+  }
+
+  @override
+  Future<DeliveryAttempt> startAttempt(String id) async {
+    calls.add({'startAttempt': id});
+    startedAttempts.add(id);
+    if (onStartAttempt != null) await onStartAttempt!(id);
+    return const DeliveryAttempt(id: 'att-1', attemptNumber: 1, status: AttemptStatus.inProgress, items: []);
   }
 
   @override

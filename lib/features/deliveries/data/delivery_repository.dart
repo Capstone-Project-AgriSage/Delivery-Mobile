@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/app_exception.dart';
 import '../../../core/network/dio_provider.dart';
 import '../../../core/network/paged.dart';
+import 'delivery_detail_models.dart';
 import 'delivery_models.dart';
 
 /// `/api/deliveries`. The server shows a driver only the deliveries assigned to them, so nothing here names the driver.
@@ -35,6 +36,25 @@ class DeliveryRepository {
           },
         );
         return Paged.fromJson(response.data ?? const {}, DeliveryListItem.fromJson);
+      });
+
+  /// The full delivery: lines, lots with their expiry dates, attempts with their photos.
+  Future<Delivery> detail(String id) => guardApi(() async {
+        final response = await _dio.get<Map<String, dynamic>>('/api/deliveries/$id');
+        return Delivery.fromJson(response.data ?? const {});
+      });
+
+  /// The incidents reported on a delivery, newest first as the server orders them.
+  Future<List<DeliveryIncident>> incidents(String id) => guardApi(() async {
+        final response = await _dio.get<List<dynamic>>('/api/deliveries/$id/incidents');
+        return (response.data ?? const []).whereType<Map<String, dynamic>>().map(DeliveryIncident.fromJson).toList(growable: false);
+      });
+
+  /// Starts an attempt that carries everything still to be delivered (an empty body means "all"). The server allows one
+  /// running attempt per delivery and only after the store has sent the trip out.
+  Future<DeliveryAttempt> startAttempt(String id) => guardApi(() async {
+        final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/attempts', data: const <String, dynamic>{});
+        return DeliveryAttempt.fromJson(response.data ?? const {});
       });
 
   /// How many deliveries have [status]: a page of one row, read for its `totalCount`.
