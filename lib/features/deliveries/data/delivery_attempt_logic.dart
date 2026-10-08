@@ -1,0 +1,309 @@
+import 'delivery_detail_models.dart';
+
+// The rules of finishing an attempt and reporting an incident (FE_GUIDE_FLOW_2 §D2 and §D3), kept free of any screen so
+// they can be tested on their own. The server checks everything again; these rules make the form say what is missing
+// before anything is sent.
+
+/// One lot of a line that the running attempt carries.
+class CarriedAllocation {
+  const CarriedAllocation({required this.allocationId, required this.attemptedBaseQuantity, this.lotNumber});
+
+  final String allocationId;
+  final String? lotNumber;
+  final int attemptedBaseQuantity;
+}
+
+/// A product line of the delivery as the running attempt carries it, split over the lots in their listed order.
+class CarriedLine {
+  const CarriedLine({required this.line, required this.conversion, required this.allocations});
+
+  final DeliveryLine line;
+
+  /// Base units in one pack (bag, box), so the driver counts packs and the app counts base units.
+  final int conversion;
+  final List<CarriedAllocation> allocations;
+
+  int get attemptedBaseQuantity => allocations.fold(0, (sum, a) => sum + a.attemptedBaseQuantity);
+
+  /// Whole packs the driver carries for this line.
+  int get maxPacks => attemptedBaseQuantity ~/ conversion;
+
+  /// Spreads a delivered base quantity over the lots in their listed order, never more than a lot carries.
+  List<DeliveredItem> spread(int baseQuantity) {
+    var left = baseQuantity;
+    final result = <DeliveredItem>[];
+    for (final allocation in allocations) {
+      final quantity = left < allocation.attemptedBaseQuantity ? left : allocation.attemptedBaseQuantity;
+      left -= quantity;
+      result.add(DeliveredItem(allocationId: allocation.allocationId, deliveredBaseQuantity: quantity));
+    }
+    return result;
+  }
+}
+
+/// The lines the running attempt carries (empty when no attempt is running). A line with nothing on this trip is left out.
+List<CarriedLine> carriedLines(Delivery delivery) {
+  final attempt = delivery.activeAttempt;
+  if (attempt == null) return const [];
+
+  final lines = <CarriedLine>[];
+  for (final line in delivery.items) {
+    final ids = line.allocations.map((a) => a.id).toSet();
+    final allocations = [
+      for (final item in attempt.items)
+        if (ids.contains(item.allocationId) && item.attemptedBaseQuantity > 0)
+          CarriedAllocation(
+            allocationId: item.allocationId,
+            lotNumber: item.lotNumber,
+            attemptedBaseQuantity: item.attemptedBaseQuantity,
+          ),
+    ];
+    if (allocations.isEmpty) continue;
+    final conversion = line.plannedQuantity > 0 ? _atLeastOne((line.plannedBaseQuantity / line.plannedQuantity).round()) : 1;
+    lines.add(CarriedLine(line: line, conversion: conversion, allocations: allocations));
+  }
+  return lines;
+}
+
+int _atLeastOne(int value) => value < 1 ? 1 : value;
+
+/// What the driver reports at the end of an attempt.
+enum AttemptOutcome {
+  full('Giao thành công toàn bộ'),
+  partial('Giao một phần'),
+  failed('Không giao được');
+
+  const AttemptOutcome(this.title);
+
+  final String title;
+
+  static AttemptOutcome? fromName(String? name) {
+    for (final outcome in values) {
+      if (outcome.name == name) return outcome;
+    }
+    return null;
+  }
+}
+
+/// How much of one lot arrived.
+class DeliveredItem {
+  const DeliveredItem({required this.allocationId, required this.deliveredBaseQuantity});
+
+  final String allocationId;
+  final int deliveredBaseQuantity;
+
+  Map<String, dynamic> toJson() => {'allocationId': allocationId, 'deliveredBaseQuantity': deliveredBaseQuantity};
+}
+
+/// `POST /api/deliveries/{id}/attempts/{attemptId}/complete`.
+class CompleteAttemptRequest {
+  const CompleteAttemptRequest({
+    required this.items,
+    this.receiverName,
+    this.proofImageUrl,
+    this.failureReasonCode,
+    this.note,
+  });
+
+  final List<DeliveredItem> items;
+  final String? receiverName;
+  final String? proofImageUrl;
+  final String? failureReasonCode;
+  final String? note;
+
+  Map<String, dynamic> toJson() => {
+        'items': [for (final item in items) item.toJson()],
+        'receiverName': receiverName,
+        'proofImageUrl': proofImageUrl,
+        'failureReasonCode': failureReasonCode,
+        'note': note,
+      };
+}
+
+/// What the driver has filled in so far. It knows what is still missing ([problem]) and, once complete, how to become the
+/// request. Nothing is sent for a form that has a problem.
+class AttemptDraft {
+  const AttemptDraft({
+    required this.outcome,
+    required this.lines,
+    this.packs = const {},
+    this.receiverName = '',
+    this.hasPhoto = false,
+    this.failureReasonCode,
+    this.note = '',
+  });
+
+  final AttemptOutcome outcome;
+  final List<CarriedLine> lines;
+
+  /// Packs delivered per line (keyed by the line's id), for a partial delivery.
+  final Map<String, int> packs;
+  final String receiverName;
+  final bool hasPhoto;
+  final String? failureReasonCode;
+  final String note;
+
+  /// What arrived, per lot. Nothing for a trip that failed.
+  List<DeliveredItem> get items {
+    switch (outcome) {
+      case AttemptOutcome.failed:
+        return const [];
+      case AttemptOutcome.full:
+        return [
+          for (final line in lines)
+            for (final a in line.allocations) DeliveredItem(allocationId: a.allocationId, deliveredBaseQuantity: a.attemptedBaseQuantity),
+        ];
+      case AttemptOutcome.partial:
+        return [
+          for (final line in lines)
+            ...line.spread(_clampPacks(line) * line.conversion).where((item) => item.deliveredBaseQuantity > 0),
+        ];
+    }
+  }
+
+  int _clampPacks(CarriedLine line) {
+    final entered = packs[line.line.id] ?? 0;
+    if (entered < 0) return 0;
+    return entered > line.maxPacks ? line.maxPacks : entered;
+  }
+
+  /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
+  String? get problem {
+    if (outcome == AttemptOutcome.failed) {
+      return _blank(failureReasonCode) ? 'Chọn lý do không giao được.' : null;
+    }
+    if (items.isEmpty) {
+      return outcome == AttemptOutcome.partial ? 'Nhập số lượng đã giao.' : 'Lần giao này không mang hàng nào.';
+    }
+    if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
+    if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
+    if (outcome == AttemptOutcome.partial && _blank(failureReasonCode)) return 'Chọn lý do cho phần chưa giao.';
+    return null;
+  }
+
+  bool get isValid => problem == null;
+
+  /// The request for a complete form. A failed trip needs no receiver and no photo; a delivery needs both (the photo
+  /// is uploaded first and [proofImageUrl] is the address the server gave it).
+  CompleteAttemptRequest toRequest({String? proofImageUrl}) {
+    if (!isValid) throw StateError('The attempt form is not complete: $problem');
+    final failed = outcome == AttemptOutcome.failed;
+    return CompleteAttemptRequest(
+      items: items,
+      receiverName: failed ? null : receiverName.trim(),
+      proofImageUrl: failed ? null : proofImageUrl,
+      failureReasonCode: _blank(failureReasonCode) ? null : failureReasonCode,
+      note: note.trim().isEmpty ? null : note.trim(),
+    );
+  }
+}
+
+bool _blank(String? value) => value == null || value.trim().isEmpty;
+
+/// A lot the driver can name when reporting an incident.
+class IncidentLot {
+  const IncidentLot({required this.allocationId, required this.label, required this.max});
+
+  final String allocationId;
+  final String label;
+
+  /// Base units this lot carries on the running attempt: an incident cannot affect more than that.
+  final int max;
+}
+
+List<IncidentLot> incidentLots(List<CarriedLine> lines) => [
+      for (final line in lines)
+        for (final a in line.allocations)
+          IncidentLot(
+            allocationId: a.allocationId,
+            label: '${line.line.productName} · lô ${a.lotNumber ?? '—'}',
+            max: a.attemptedBaseQuantity,
+          ),
+    ];
+
+/// `POST /api/deliveries/{id}/incidents`.
+class CreateIncidentRequest {
+  const CreateIncidentRequest({
+    required this.incidentType,
+    required this.description,
+    this.deliveryAttemptId,
+    this.allocationId,
+    this.affectedBaseQuantity,
+    this.evidenceImageUrl,
+  });
+
+  final String incidentType;
+  final String description;
+  final String? deliveryAttemptId;
+  final String? allocationId;
+  final int? affectedBaseQuantity;
+  final String? evidenceImageUrl;
+
+  Map<String, dynamic> toJson() => {
+        'incidentType': incidentType,
+        'description': description,
+        if (deliveryAttemptId != null) 'deliveryAttemptId': deliveryAttemptId,
+        if (allocationId != null) 'allocationId': allocationId,
+        if (affectedBaseQuantity != null) 'affectedBaseQuantity': affectedBaseQuantity,
+        if (evidenceImageUrl != null) 'evidenceImageUrl': evidenceImageUrl,
+      };
+}
+
+/// The incident form. The lot and the quantity are optional; a quantity only counts together with a lot.
+class IncidentDraft {
+  const IncidentDraft({
+    required this.lots,
+    this.incidentType,
+    this.description = '',
+    this.allocationId,
+    this.affectedText = '',
+  });
+
+  final List<IncidentLot> lots;
+  final String? incidentType;
+  final String description;
+  final String? allocationId;
+
+  /// What the driver typed for the quantity (base units).
+  final String affectedText;
+
+  IncidentLot? get selectedLot {
+    for (final lot in lots) {
+      if (lot.allocationId == allocationId) return lot;
+    }
+    return null;
+  }
+
+  /// The quantity typed, when there is a lot to attach it to and something was typed.
+  int? get affectedBaseQuantity {
+    if (selectedLot == null || affectedText.trim().isEmpty) return null;
+    return int.tryParse(affectedText.trim());
+  }
+
+  String? get problem {
+    if (_blank(incidentType)) return 'Chọn loại sự cố.';
+    if (description.trim().isEmpty) return 'Mô tả sự cố.';
+    final lot = selectedLot;
+    if (lot != null && affectedText.trim().isNotEmpty) {
+      final quantity = affectedBaseQuantity;
+      if (quantity == null || quantity <= 0 || quantity > lot.max) {
+        return 'Số lượng phải lớn hơn 0 và không vượt quá ${lot.max} của lô.';
+      }
+    }
+    return null;
+  }
+
+  bool get isValid => problem == null;
+
+  CreateIncidentRequest toRequest({String? attemptId, String? evidenceImageUrl}) {
+    if (!isValid) throw StateError('The incident form is not complete: $problem');
+    return CreateIncidentRequest(
+      incidentType: incidentType!,
+      description: description.trim(),
+      deliveryAttemptId: attemptId,
+      allocationId: selectedLot?.allocationId,
+      affectedBaseQuantity: affectedBaseQuantity,
+      evidenceImageUrl: evidenceImageUrl,
+    );
+  }
+}

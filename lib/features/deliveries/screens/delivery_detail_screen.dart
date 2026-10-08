@@ -11,6 +11,7 @@ import '../../../core/utils/vn_time.dart';
 import '../../../core/widgets/error_retry_view.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../router/app_router.dart';
+import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
 import '../data/delivery_models.dart';
@@ -141,9 +142,61 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               : const Icon(Icons.local_shipping_outlined),
           label: Text(delivery.attempts.isEmpty ? 'Bắt đầu chuyến giao' : 'Bắt đầu giao lại'),
         ),
-      DeliveryAction.finish => _Notice(
-          icon: Icons.local_shipping,
-          text: 'Đang giao (lần ${delivery.activeAttempt!.attemptNumber}).',
+      DeliveryAction.finish => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.local_shipping, size: 18, color: AppColors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Đang giao (lần ${delivery.activeAttempt!.attemptNumber}).',
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => context.push(AppRoutes.deliveryIncidentPath(delivery.id)),
+                  icon: const Icon(Icons.warning_amber_rounded, size: 18),
+                  label: const Text('Báo sự cố'),
+                  style: TextButton.styleFrom(foregroundColor: AppColors.statusWarning),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.failed)),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 50),
+                      foregroundColor: AppColors.statusError,
+                      side: const BorderSide(color: AppColors.statusError),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    child: const Text('Không giao được', textAlign: TextAlign.center),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.partial)),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 4)),
+                    child: const Text('Một phần'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+                    style: ElevatedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 4)),
+                    child: const Text('Giao hết'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
     };
     if (content == null) return null;

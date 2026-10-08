@@ -1,8 +1,10 @@
 import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/network/paged.dart';
+import 'package:delivery_mobile/features/deliveries/data/delivery_attempt_logic.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
+import 'package:delivery_mobile/features/deliveries/data/proof_photo.dart';
 
 // Shapes follow DeliveryListItem in FLOW_2 §7.
 
@@ -71,6 +73,18 @@ class FakeDeliveryRepository implements DeliveryRepository {
   Future<void> Function(String id)? onStartAttempt;
   final startedAttempts = <String>[];
 
+  /// Photos uploaded. Set [uploadError] to make the upload fail.
+  final uploads = <PickedPhoto>[];
+  Object? uploadError;
+
+  /// Attempts completed, and what the "server" answers (by default the delivery as it is in [details]).
+  final completions = <({String id, String attemptId, CompleteAttemptRequest request})>[];
+  Future<Delivery> Function(String id, String attemptId, CompleteAttemptRequest request)? onComplete;
+
+  /// Incidents reported. Set [reportError] to make the report fail.
+  final incidentReports = <({String id, CreateIncidentRequest request})>[];
+  Object? reportError;
+
   Iterable<Map<String, Object?>> callsFor(String status) => calls.where((c) => c['status'] == status);
 
   @override
@@ -134,6 +148,30 @@ class FakeDeliveryRepository implements DeliveryRepository {
     startedAttempts.add(id);
     if (onStartAttempt != null) await onStartAttempt!(id);
     return const DeliveryAttempt(id: 'att-1', attemptNumber: 1, status: AttemptStatus.inProgress, items: []);
+  }
+
+  @override
+  Future<Delivery> completeAttempt(String id, String attemptId, CompleteAttemptRequest request) async {
+    calls.add({'complete': id});
+    completions.add((id: id, attemptId: attemptId, request: request));
+    if (onComplete != null) return onComplete!(id, attemptId, request);
+    return details[id]!;
+  }
+
+  @override
+  Future<DeliveryIncident> reportIncident(String id, CreateIncidentRequest request) async {
+    calls.add({'report': id});
+    incidentReports.add((id: id, request: request));
+    if (reportError != null) throw reportError!;
+    return DeliveryIncident(id: 'inc-new', incidentType: request.incidentType, description: request.description, status: IncidentStatus.open);
+  }
+
+  @override
+  Future<String> uploadProofPhoto(PickedPhoto photo) async {
+    calls.add({'upload': photo.path});
+    uploads.add(photo);
+    if (uploadError != null) throw uploadError!;
+    return 'https://files.example/delivery-proofs/${uploads.length}.jpg';
   }
 
   @override

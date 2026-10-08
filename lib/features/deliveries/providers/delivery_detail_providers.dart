@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/network/app_exception.dart';
 import '../../../core/network/dio_provider.dart';
+import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_repository.dart';
 import 'delivery_providers.dart';
@@ -62,6 +63,20 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
     await ref.read(deliveryRepositoryProvider).startAttempt(arg);
     await reload();
     _refreshOverviews();
+  }
+
+  /// Ends the running attempt and shows the delivery as the server answers it (delivered, partly delivered, or back to
+  /// waiting for the store).
+  Future<Delivery> completeAttempt(String attemptId, CompleteAttemptRequest request) async {
+    final updated = await ref.read(deliveryRepositoryProvider).completeAttempt(arg, attemptId, request);
+    replace(updated);
+    return updated;
+  }
+
+  /// Reports an incident and reads the delivery again so the list of incidents shows it.
+  Future<void> reportIncident(CreateIncidentRequest request) async {
+    await ref.read(deliveryRepositoryProvider).reportIncident(arg, request);
+    await reload();
   }
 
   /// The lists and the counts read the same deliveries: have them ask again the next time they are shown. Only those

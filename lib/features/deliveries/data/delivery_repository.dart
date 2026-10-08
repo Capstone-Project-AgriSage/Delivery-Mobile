@@ -4,8 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/app_exception.dart';
 import '../../../core/network/dio_provider.dart';
 import '../../../core/network/paged.dart';
+import '../../../core/utils/json_utils.dart';
+import 'delivery_attempt_logic.dart';
 import 'delivery_detail_models.dart';
 import 'delivery_models.dart';
+import 'proof_photo.dart';
 
 /// `/api/deliveries`. The server shows a driver only the deliveries assigned to them, so nothing here names the driver.
 class DeliveryRepository {
@@ -55,6 +58,38 @@ class DeliveryRepository {
   Future<DeliveryAttempt> startAttempt(String id) => guardApi(() async {
         final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/attempts', data: const <String, dynamic>{});
         return DeliveryAttempt.fromJson(response.data ?? const {});
+      });
+
+  /// Ends the running attempt. The answer is the whole delivery in its new state.
+  Future<Delivery> completeAttempt(String id, String attemptId, CompleteAttemptRequest request) => guardApi(() async {
+        final response = await _dio.post<Map<String, dynamic>>(
+          '/api/deliveries/$id/attempts/$attemptId/complete',
+          data: request.toJson(),
+        );
+        return Delivery.fromJson(response.data ?? const {});
+      });
+
+  Future<DeliveryIncident> reportIncident(String id, CreateIncidentRequest request) => guardApi(() async {
+        final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/incidents', data: request.toJson());
+        return DeliveryIncident.fromJson(response.data ?? const {});
+      });
+
+  /// Uploads a proof photo (multipart, field `file`) and returns the address the server gave it. That address, and no
+  /// other, is what a completed attempt or an incident may carry.
+  Future<String> uploadProofPhoto(PickedPhoto photo) => guardApi(() async {
+        final form = FormData.fromMap({
+          'file': await MultipartFile.fromFile(
+            photo.path,
+            filename: 'proof.${photo.type.extension}',
+            contentType: DioMediaType.parse(photo.type.mimeType),
+          ),
+        });
+        final response = await _dio.post<Map<String, dynamic>>('/api/files/delivery-proofs', data: form);
+        final url = asString(response.data?['url']);
+        if (url.isEmpty) {
+          throw const AppException(kind: AppErrorKind.unknown, message: 'Không tải được ảnh lên. Vui lòng thử lại.');
+        }
+        return url;
       });
 
   /// How many deliveries have [status]: a page of one row, read for its `totalCount`.

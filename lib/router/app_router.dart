@@ -6,7 +6,10 @@ import '../core/session/session_manager.dart';
 import '../features/account/screens/account_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/splash_screen.dart';
+import '../features/deliveries/data/delivery_attempt_logic.dart';
+import '../features/deliveries/screens/attempt_complete_screen.dart';
 import '../features/deliveries/screens/delivery_detail_screen.dart';
+import '../features/deliveries/screens/incident_report_screen.dart';
 import '../features/deliveries/screens/delivery_list_screen.dart';
 import '../features/overview/screens/overview_screen.dart';
 import '../shared/widgets/app_shell.dart';
@@ -22,8 +25,12 @@ abstract class AppRoutes {
 
   // Full-screen pages (no tab bar)
   static const deliveryDetail = '/deliveries/:id';
+  static const deliveryComplete = '/deliveries/:id/complete';
+  static const deliveryIncident = '/deliveries/:id/incident';
 
   static String deliveryDetailPath(String id) => '/deliveries/$id';
+  static String deliveryCompletePath(String id, AttemptOutcome outcome) => '/deliveries/$id/complete?outcome=${outcome.name}';
+  static String deliveryIncidentPath(String id) => '/deliveries/$id/incident';
 }
 
 /// Screens a signed-out driver may open; a signed-in driver who lands on one of them is sent on to the app.
@@ -79,6 +86,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.deliveryDetail,
         builder: (_, state) => DeliveryDetailScreen(deliveryId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: AppRoutes.deliveryComplete,
+        builder: (_, state) => AttemptCompleteScreen(
+          deliveryId: state.pathParameters['id']!,
+          outcome: AttemptOutcome.fromName(state.uri.queryParameters['outcome']) ?? AttemptOutcome.full,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.deliveryIncident,
+        builder: (_, state) => IncidentReportScreen(deliveryId: state.pathParameters['id']!),
       ),
       ShellRoute(
         builder: (_, __, child) => AppShell(child: child),
