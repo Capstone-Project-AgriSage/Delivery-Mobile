@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../core/network/dio_provider.dart';
 import '../core/session/session_manager.dart';
 import '../features/account/screens/account_screen.dart';
+import '../features/account/screens/change_password_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/splash_screen.dart';
 import '../features/deliveries/data/delivery_attempt_logic.dart';
@@ -25,6 +26,7 @@ abstract class AppRoutes {
 
   // Full-screen pages (no tab bar)
   static const deliveryDetail = '/deliveries/:id';
+  static const changePassword = '/account/password';
   static const deliveryComplete = '/deliveries/:id/complete';
   static const deliveryIncident = '/deliveries/:id/incident';
 
@@ -83,6 +85,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: AppRoutes.splash, builder: (_, __) => const SplashScreen()),
       GoRoute(path: AppRoutes.login, builder: (_, __) => const LoginScreen()),
+      GoRoute(path: AppRoutes.changePassword, builder: (_, __) => const ChangePasswordScreen()),
       GoRoute(
         path: AppRoutes.deliveryDetail,
         builder: (_, state) => DeliveryDetailScreen(deliveryId: state.pathParameters['id']!),

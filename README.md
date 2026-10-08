@@ -26,7 +26,7 @@ flutter build apk --debug --dart-define-from-file=env/emulator.json
 ```
 lib/
 ├── core/        # chép từ Farmer-Mobile, xem CORE_SYNC.md
-├── features/    # auth, overview, deliveries, account (mỗi module: data, providers, screens)
+├── features/    # auth, overview, deliveries (danh sách, chi tiết, hoàn tất lần giao, sự cố), account
 ├── router/      # GoRouter + chặn truy cập khi chưa đăng nhập
 └── shared/      # Khung 3 tab (app_shell)
 env/             # Cấu hình theo môi trường (--dart-define-from-file)

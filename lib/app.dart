@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/config/app_identity.dart';
 import 'core/theme/app_theme.dart';
 import 'router/app_router.dart';
+import 'shared/widgets/resume_refresh.dart';
 
 class DeliveryApp extends ConsumerWidget {
   const DeliveryApp({super.key});
@@ -22,6 +23,7 @@ class DeliveryApp extends ConsumerWidget {
       supportedLocales: const [Locale('vi')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: router,
+      builder: (context, child) => ResumeRefresh(child: child ?? const SizedBox.shrink()),
     );
   }
 }

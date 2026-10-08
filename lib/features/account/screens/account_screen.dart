@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/network/dio_provider.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../router/app_router.dart';
 import '../../auth/providers/auth_providers.dart';
 
 /// Who is signed in, and the way out. Signing out sends the router back to the login screen by itself.
@@ -75,6 +77,23 @@ class AccountScreen extends ConsumerWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                child: ListTile(
+                  leading: const Icon(Icons.lock_outline, color: AppColors.primary),
+                  title: const Text('Đổi mật khẩu'),
+                  trailing: const Icon(Icons.chevron_right),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: AppColors.borderSubtle),
+                  ),
+                  onTap: () => context.push(AppRoutes.changePassword),
+                ),
               ),
             ),
             Padding(
