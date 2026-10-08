@@ -22,6 +22,9 @@ flutter test
 flutter build apk --debug --dart-define-from-file=env/emulator.json
 ```
 
+## Lưu ý khi build trên Windows
+`android/gradle.properties` đặt `kotlin.incremental=false`: khi dự án nằm ổ D còn mã plugin trong pub cache nằm ổ C, bộ nhớ đệm tăng dần của Kotlin báo lỗi "different roots" và build thất bại.
+
 ## Cấu trúc
 ```
 lib/

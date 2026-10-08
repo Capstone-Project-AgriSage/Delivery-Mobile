@@ -131,7 +131,9 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
                 Row(
                   children: [
                     for (final tab in DeliveryTab.values) ...[
+                      // Wider for the longer label, so "Chờ xuất phát" and its count are not cut off.
                       Expanded(
+                        flex: tab.label.length + 4,
                         child: _Pill(
                           label: tab.label,
                           count: tabCount(tab),
