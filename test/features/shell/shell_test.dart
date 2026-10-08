@@ -1,17 +1,24 @@
 import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/session/session_manager.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
+import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
+import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
 import 'package:delivery_mobile/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/delivery_fixtures.dart';
 import '../../support/fakes.dart';
 
 void main() {
   late SessionManager session;
+  late FakeDeliveryRepository deliveries;
 
   setUp(() async {
+    deliveries = FakeDeliveryRepository({
+      DeliveryStatus.outForDelivery: [delivery(number: 'DL-0001', recipient: 'Nguyễn Văn An')],
+    });
     session = SessionManager(store: InMemoryTokenStore());
     await session.signIn(
       accessToken: 't',
@@ -24,7 +31,10 @@ void main() {
   Future<void> pumpApp(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [sessionManagerProvider.overrideWithValue(session)],
+        overrides: [
+          sessionManagerProvider.overrideWithValue(session),
+          deliveryRepositoryProvider.overrideWithValue(deliveries),
+        ],
         child: Consumer(
           builder: (context, ref, _) => MaterialApp.router(theme: AppTheme.light, routerConfig: ref.watch(appRouterProvider)),
         ),
@@ -37,6 +47,7 @@ void main() {
     await pumpApp(tester);
 
     expect(find.text('Xin chào, Lê Văn Tài'), findsOneWidget);
+    expect(find.text('Bạn có 1 chuyến cần giao.'), findsOneWidget);
     for (final tab in ['Tổng quan', 'Đơn giao', 'Tài khoản']) {
       expect(find.text(tab), findsWidgets, reason: tab);
     }
@@ -47,7 +58,8 @@ void main() {
 
     await tester.tap(find.text('Đơn giao').last);
     await tester.pumpAndSettle();
-    expect(find.text('Chưa có phiếu giao.'), findsOneWidget);
+    expect(find.text('DL-0001'), findsOneWidget);
+    expect(find.text('Nguyễn Văn An'), findsOneWidget);
 
     await tester.tap(find.text('Tài khoản').last);
     await tester.pumpAndSettle();

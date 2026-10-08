@@ -74,7 +74,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, __, child) => AppShell(child: child),
         routes: [
           GoRoute(path: AppRoutes.overview, builder: (_, __) => const OverviewScreen()),
-          GoRoute(path: AppRoutes.deliveries, builder: (_, __) => const DeliveryListScreen()),
+          GoRoute(
+            path: AppRoutes.deliveries,
+            builder: (_, state) => DeliveryListScreen(initialTab: DeliveryTab.fromName(state.uri.queryParameters['tab'])),
+          ),
           GoRoute(path: AppRoutes.account, builder: (_, __) => const AccountScreen()),
         ],
       ),
