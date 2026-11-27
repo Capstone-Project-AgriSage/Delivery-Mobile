@@ -2,6 +2,12 @@
     <!-- The API and the delivery proof photos. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- No CAMERA permission on purpose: image_picker opens the system camera, which needs none. Declaring it would force a runtime prompt. -->
+    <!-- The driver's position while a delivery attempt runs (FLOW_2 §9a). It keeps coming with the screen off through
+         geolocator's foreground service, which shows a permanent "sharing location" notification. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <application
         android:label="AgriSage Giao hàng"
         android:name="${applicationName}"

@@ -192,6 +192,7 @@ class DeliveryAttempt {
     this.proofImageUrl,
     this.failureReasonCode,
     this.note,
+    this.attemptedByUserId,
   });
 
   final String id;
@@ -204,6 +205,9 @@ class DeliveryAttempt {
   final String? failureReasonCode;
   final String? note;
   final List<DeliveryAttemptItem> items;
+
+  /// The user who started the attempt: only that driver's phone shares its position for it (FLOW_2 §9a).
+  final String? attemptedByUserId;
 
   bool get isInProgress => status == AttemptStatus.inProgress;
 
@@ -218,6 +222,7 @@ class DeliveryAttempt {
         failureReasonCode: asStringOrNull(json['failureReasonCode']),
         note: asStringOrNull(json['note']),
         items: _list(json['items'], DeliveryAttemptItem.fromJson),
+        attemptedByUserId: json['attemptedBy'] is Map ? asStringOrNull((json['attemptedBy'] as Map)['userId']) : null,
       );
 }
 

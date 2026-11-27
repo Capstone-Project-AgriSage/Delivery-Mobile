@@ -9,6 +9,7 @@ import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_repository.dart';
 import 'delivery_providers.dart';
+import 'location_tracker.dart';
 
 /// Everything the detail screen shows. Only the delivery itself is required: if the incidents cannot be read the screen
 /// still opens and says so where they would be.
@@ -31,6 +32,7 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
     final incidentsRequest = repo.incidents(arg).then<List<DeliveryIncident>?>((list) => list, onError: (_) => null);
     final delivery = await repo.detail(arg);
     final incidents = await incidentsRequest;
+    _followLocation(delivery);
     return DeliveryDetail(delivery: delivery, incidents: incidents ?? const [], incidentsFailed: incidents == null);
   }
 
@@ -44,6 +46,7 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
         incidentsFailed: current?.incidentsFailed ?? false,
       ),
     );
+    _followLocation(delivery);
     _refreshOverviews();
   }
 
@@ -60,7 +63,10 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
   /// "Bắt đầu giao": starts an attempt that carries everything still to be delivered. The server answers with the
   /// attempt only, so the delivery is read again to show the running attempt.
   Future<void> startAttempt() async {
-    await ref.read(deliveryRepositoryProvider).startAttempt(arg);
+    final attempt = await ref.read(deliveryRepositoryProvider).startAttempt(arg);
+    // The driver's own action: the one moment the app asks for the location permission. Not waited for: sharing the
+    // position never holds up or stops a delivery.
+    unawaited(ref.read(locationTrackerProvider.notifier).start(arg, attempt.id, askPermission: true).catchError((Object _) {}));
     await reload();
     _refreshOverviews();
   }
@@ -68,6 +74,8 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
   /// Ends the running attempt and shows the delivery as the server answers it (delivered, partly delivered, or back to
   /// waiting for the store).
   Future<Delivery> completeAttempt(String attemptId, CompleteAttemptRequest request) async {
+    // The last positions go first: once the attempt has ended the server refuses them.
+    await ref.read(locationTrackerProvider.notifier).flushNow();
     final updated = await ref.read(deliveryRepositoryProvider).completeAttempt(arg, attemptId, request);
     replace(updated);
     return updated;
@@ -78,6 +86,10 @@ class DeliveryDetailController extends AutoDisposeFamilyAsyncNotifier<DeliveryDe
     await ref.read(deliveryRepositoryProvider).reportIncident(arg, request);
     await reload();
   }
+
+  /// Shares the phone's position while this delivery's running attempt is the driver's own (FLOW_2 §9a); stops when
+  /// it has ended. Never waited for and never fails the screen.
+  void _followLocation(Delivery delivery) => unawaited(ref.read(locationTrackerProvider.notifier).follow(delivery));
 
   /// The lists and the counts read the same deliveries: have them ask again the next time they are shown. Only those
   /// somebody has opened are refreshed; invalidating an unread provider would start it for nothing.

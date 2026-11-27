@@ -8,6 +8,7 @@ import '../../../core/utils/json_utils.dart';
 import 'delivery_attempt_logic.dart';
 import 'delivery_detail_models.dart';
 import 'delivery_models.dart';
+import 'location_sample.dart';
 import 'proof_photo.dart';
 
 /// `/api/deliveries`. The server shows a driver only the deliveries assigned to them, so nothing here names the driver.
@@ -67,6 +68,15 @@ class DeliveryRepository {
           data: request.toJson(),
         );
         return Delivery.fromJson(response.data ?? const {});
+      });
+
+  /// Sends positions of the running attempt (1-100 per call). The server answers 422 once the attempt has ended, and
+  /// ignores points it already has, so a batch may be sent again after a network error.
+  Future<void> sendLocations(String id, String attemptId, List<LocationSample> points) => guardApi(() async {
+        await _dio.post<Map<String, dynamic>>(
+          '/api/deliveries/$id/attempts/$attemptId/locations',
+          data: {'points': [for (final point in points) point.toJson()]},
+        );
       });
 
   Future<DeliveryIncident> reportIncident(String id, CreateIncidentRequest request) => guardApi(() async {
