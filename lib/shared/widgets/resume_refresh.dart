@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/dio_provider.dart';
 import '../../features/deliveries/providers/delivery_detail_providers.dart';
 import '../../features/deliveries/providers/delivery_providers.dart';
+import '../../features/deliveries/providers/location_tracker.dart';
 
 /// Reads the deliveries again whenever the driver comes back to the app: from the phone dialler, from the map, from the
 /// camera, or after a while in the pocket. The store may have sent a trip out, cancelled one or changed a lot in the
@@ -22,6 +23,10 @@ class _ResumeRefreshState extends ConsumerState<ResumeRefresh> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // A trip that was running when the app was closed shares its position again.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(locationTrackerProvider.notifier).resume();
+    });
   }
 
   @override
@@ -40,6 +45,8 @@ class _ResumeRefreshState extends ConsumerState<ResumeRefresh> with WidgetsBindi
     if (ref.exists(deliveryCountsProvider)) ref.invalidate(deliveryCountsProvider);
     ref.invalidate(deliveryListProvider);
     ref.invalidate(deliveryDetailProvider);
+    // Back from the settings after allowing the location, or after the app was in the background for long.
+    ref.read(locationTrackerProvider.notifier).resume();
   }
 
   @override

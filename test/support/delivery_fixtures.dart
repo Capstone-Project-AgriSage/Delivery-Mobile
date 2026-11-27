@@ -4,6 +4,7 @@ import 'package:delivery_mobile/features/deliveries/data/delivery_attempt_logic.
 import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
+import 'package:delivery_mobile/features/deliveries/data/location_sample.dart';
 import 'package:delivery_mobile/features/deliveries/data/proof_photo.dart';
 
 // Shapes follow DeliveryListItem in FLOW_2 §7.
@@ -172,6 +173,17 @@ class FakeDeliveryRepository implements DeliveryRepository {
     uploads.add(photo);
     if (uploadError != null) throw uploadError!;
     return 'https://files.example/delivery-proofs/${uploads.length}.jpg';
+  }
+
+  /// Positions sent, one entry per call. Set [locationsError] to make the next sends fail.
+  final sentLocations = <({String id, String attemptId, List<LocationSample> points})>[];
+  Object? locationsError;
+
+  @override
+  Future<void> sendLocations(String id, String attemptId, List<LocationSample> points) async {
+    calls.add({'locations': id});
+    if (locationsError != null) throw locationsError!;
+    sentLocations.add((id: id, attemptId: attemptId, points: points));
   }
 
   @override

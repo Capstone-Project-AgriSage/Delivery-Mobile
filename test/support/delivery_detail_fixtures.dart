@@ -76,6 +76,7 @@ DeliveryAttempt attemptOf({
   String? proof,
   String? failure,
   String? note,
+  String? by,
 }) =>
     DeliveryAttempt(
       id: 'att-$number',
@@ -87,6 +88,7 @@ DeliveryAttempt attemptOf({
       failureReasonCode: failure,
       note: note,
       items: const [],
+      attemptedByUserId: by,
     );
 
 DeliveryIncident incidentOf({String status = IncidentStatus.open, String type = 'DAMAGED', String? resolution, String? note}) =>

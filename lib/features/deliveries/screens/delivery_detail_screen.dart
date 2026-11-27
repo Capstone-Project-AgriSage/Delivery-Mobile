@@ -16,7 +16,9 @@ import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
 import '../data/delivery_models.dart';
 import '../data/delivery_rules.dart';
+import '../data/position_source.dart';
 import '../providers/delivery_detail_providers.dart';
+import '../providers/location_tracker.dart';
 
 /// One delivery slip: who and where, what to carry (with lots and expiry dates), what happened on earlier attempts, and
 /// the one thing the driver can do next.
@@ -163,6 +165,7 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
                 ),
               ],
             ),
+            _LocationSharing(attemptId: delivery.activeAttempt!.id),
             const SizedBox(height: 4),
             Row(
               children: [
@@ -577,6 +580,61 @@ class ProofPhoto extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Whether the store and the customer can see the driver on the map during this attempt (FLOW_2 §9a). Delivering never
+/// depends on it: without the permission the driver goes on and only reads why nobody sees them.
+class _LocationSharing extends ConsumerWidget {
+  const _LocationSharing({required this.attemptId});
+
+  final String attemptId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tracking = ref.watch(locationTrackerProvider);
+    if (tracking.attemptId != attemptId || tracking.access == null) return const SizedBox.shrink();
+
+    if (tracking.isSharing) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 2),
+        child: Row(
+          children: [
+            const Icon(Icons.my_location, size: 16, color: AppColors.statusSuccess),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Đang chia sẻ vị trí với cửa hàng và khách',
+                key: const Key('location-sharing'),
+                style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusSuccess),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final text = tracking.access == LocationAccess.serviceOff
+        ? 'GPS đang tắt nên cửa hàng và khách không thấy bạn trên bản đồ.'
+        : 'Chưa cho phép vị trí nên cửa hàng và khách không thấy bạn trên bản đồ.';
+    return Container(
+      key: const Key('location-off'),
+      margin: const EdgeInsets.only(top: 4, bottom: 4),
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+      decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(10)),
+      child: Row(
+        children: [
+          const Icon(Icons.location_off_outlined, size: 18, color: AppColors.statusWarning),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusWarning))),
+          TextButton(
+            onPressed: () => ref.read(locationTrackerProvider.notifier).allow(),
+            style: TextButton.styleFrom(foregroundColor: AppColors.statusWarning),
+            child: Text(tracking.access == LocationAccess.serviceOff ? 'Bật GPS' : 'Cho phép'),
+          ),
+        ],
       ),
     );
   }

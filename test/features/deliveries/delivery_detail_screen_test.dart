@@ -4,6 +4,7 @@ import 'package:delivery_mobile/core/theme/app_theme.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
+import 'package:delivery_mobile/features/deliveries/data/position_source.dart';
 import 'package:delivery_mobile/features/deliveries/providers/delivery_detail_providers.dart';
 import 'package:delivery_mobile/features/deliveries/providers/delivery_providers.dart';
 import 'package:delivery_mobile/features/deliveries/screens/delivery_detail_screen.dart';
@@ -13,17 +14,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/delivery_detail_fixtures.dart';
 import '../../support/delivery_fixtures.dart';
+import '../../support/location_fakes.dart';
 import '../../support/session_fakes.dart';
 
 void main() {
   late FakeDeliveryRepository repo;
   late List<Uri> opened;
   late bool openerWorks;
+  late FakePositionSource gps;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    gps = FakePositionSource();
     repo = FakeDeliveryRepository();
     repo.details['d-1'] = detailOf();
     opened = [];
@@ -59,6 +65,7 @@ void main() {
             return openerWorks;
           }),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
+          positionSourceProvider.overrideWithValue(gps),
         ],
         child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
       ),
@@ -289,6 +296,43 @@ void main() {
 
       expect(find.text('Phiếu đã bị hủy — lý do: Khách hủy đơn.'), findsOneWidget);
       expect(find.byType(ElevatedButton), findsNothing);
+    });
+  });
+
+  group('sharing the position', () {
+    testWidgets("the driver's own running attempt says the store and the customer see them", (tester) async {
+      repo.details['d-1'] = detailOf(attempts: [attemptOf(status: AttemptStatus.inProgress, by: 'u1')]);
+      await pump(tester, settle: false);
+
+      expect(find.byKey(const Key('location-sharing')), findsOneWidget);
+      expect(find.text('Đang chia sẻ vị trí với cửa hàng và khách'), findsOneWidget);
+      expect(gps.watches, 1);
+    });
+
+    testWidgets('without permission the driver reads why and can allow it, and still delivers', (tester) async {
+      gps = FakePositionSource(access: LocationAccess.denied, afterRequest: LocationAccess.granted);
+      repo.details['d-1'] = detailOf(attempts: [attemptOf(status: AttemptStatus.inProgress, by: 'u1')]);
+      await pump(tester, settle: false);
+
+      expect(find.byKey(const Key('location-off')), findsOneWidget);
+      expect(find.text('Giao hết'), findsOneWidget, reason: 'delivering never depends on the position');
+      expect(gps.requests, 0, reason: 'opening the slip never asks');
+
+      await tester.tap(find.text('Cho phép'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(gps.requests, 1);
+      expect(find.byKey(const Key('location-sharing')), findsOneWidget);
+    });
+
+    testWidgets("another staff member's attempt is not shared from this phone", (tester) async {
+      repo.details['d-1'] = detailOf(attempts: [attemptOf(status: AttemptStatus.inProgress, by: 'someone-else')]);
+      await pump(tester, settle: false);
+
+      expect(find.byKey(const Key('location-sharing')), findsNothing);
+      expect(find.byKey(const Key('location-off')), findsNothing);
+      expect(gps.watches, 0);
     });
   });
 
