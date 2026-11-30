@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/network/app_exception.dart';
+import '../../../core/widgets/action_button.dart';
+import '../../../core/widgets/section_card.dart';
 import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
@@ -153,80 +155,118 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     final lines = carriedLines(delivery);
     final failed = widget.outcome == AttemptOutcome.failed;
     final partial = widget.outcome == AttemptOutcome.partial;
+    var step = 0;
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        _TripBanner(delivery: delivery),
+        const SizedBox(height: 12),
+        // The required parts are numbered steps, done top to bottom; the note is optional and has no number.
         if (!failed) ...[
-          Text(
-            partial ? 'Nhập số lượng thực tế đã giao cho từng mặt hàng.' : 'Bạn xác nhận đã giao đủ số hàng mang theo:',
-            style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
+          SectionCard(
+            step: ++step,
+            title: 'Hàng đã giao',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  partial ? 'Nhập số lượng thực tế đã giao cho từng mặt hàng.' : 'Bạn xác nhận đã giao đủ số hàng mang theo:',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                for (final line in lines) ...[
+                  if (partial)
+                    _PackRow(
+                      line: line,
+                      value: _packs[line.line.id] ?? 0,
+                      onChanged: (value) => setState(() => _packs[line.line.id] = value),
+                    )
+                  else
+                    _CarriedRow(line: line),
+                  if (line != lines.last) const SizedBox(height: 8),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          for (final line in lines) ...[
-            if (partial)
-              _PackRow(
-                line: line,
-                value: _packs[line.line.id] ?? 0,
-                onChanged: (value) => setState(() => _packs[line.line.id] = value),
-              )
-            else
-              _CarriedRow(line: line),
-            const SizedBox(height: 8),
-          ],
-          const SizedBox(height: 8),
-          TextField(
-            controller: _receiver,
-            onChanged: (_) => setState(() {}),
-            textCapitalization: TextCapitalization.words,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(labelText: 'Tên người nhận *', hintText: 'Nhập tên người nhận hàng'),
+          const SizedBox(height: 12),
+          SectionCard(
+            step: ++step,
+            title: 'Người nhận và ảnh bằng chứng',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _receiver,
+                  onChanged: (_) => setState(() {}),
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên người nhận *',
+                    hintText: 'Nhập tên người nhận hàng',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ProofPhotoField(
+                  label: 'Ảnh bằng chứng giao hàng',
+                  required: true,
+                  photo: _photo,
+                  enabled: !_busy,
+                  onTake: _takePhoto,
+                  onRemove: () => setState(() {
+                    _photo = null;
+                    _uploadedUrl = null;
+                  }),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
-          ProofPhotoField(
-            label: 'Ảnh bằng chứng giao hàng',
-            required: true,
-            photo: _photo,
-            enabled: !_busy,
-            onTake: _takePhoto,
-            onRemove: () => setState(() {
-              _photo = null;
-              _uploadedUrl = null;
-            }),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
         ],
         if (widget.outcome != AttemptOutcome.full) ...[
-          DropdownButtonFormField<String>(
-            initialValue: _reason,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: failed ? 'Lý do không giao được *' : 'Lý do phần chưa giao *'),
-            items: [
-              for (final entry in failureReasonLabels.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-            ],
-            onChanged: _busy ? null : (value) => setState(() => _reason = value),
+          SectionCard(
+            step: ++step,
+            title: failed ? 'Lý do không giao được *' : 'Lý do phần chưa giao *',
+            child: _ReasonPicker(
+              selected: _reason,
+              enabled: !_busy,
+              onSelected: (code) => setState(() => _reason = code),
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
         ],
-        TextField(
-          controller: _note,
-          onChanged: (_) => setState(() {}),
-          minLines: 2,
-          maxLines: 4,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: 'Ghi chú',
-            hintText: failed ? 'Mô tả thêm tình huống...' : 'VD: Giao cho người thân...',
+        SectionCard(
+          child: TextField(
+            controller: _note,
+            onChanged: (_) => setState(() {}),
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Ghi chú',
+              hintText: failed ? 'Mô tả thêm tình huống...' : 'VD: Giao cho người thân...',
+              alignLabelWithHint: true,
+            ),
           ),
         ),
         if (failed) ...[
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10)),
-            child: Text(
-              'Hàng chưa bị trừ kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
-              style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+            decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, size: 18, color: AppColors.statusWarning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Hàng chưa bị trừ kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -241,10 +281,14 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     final failed = widget.outcome == AttemptOutcome.failed;
 
     return Container(
-      decoration: const BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.borderSubtle))),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        boxShadow: [BoxShadow(color: Color(0x1A000000), blurRadius: 16, offset: Offset(0, -4))],
+      ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -254,26 +298,177 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                   width: double.infinity,
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: AppColors.statusErrorSurface, borderRadius: BorderRadius.circular(8)),
+                  decoration: BoxDecoration(color: AppColors.statusErrorSurface, borderRadius: BorderRadius.circular(10)),
                   child: Text(_error!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusError)),
                 )
               else if (draft.problem != null && !_busy)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(draft.problem!, style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary)),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, size: 16, color: AppColors.statusWarning),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(draft.problem!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                      ),
+                    ],
+                  ),
                 ),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: draft.isValid && !_busy ? () => _submit(delivery, lines) : null,
-                  style: failed ? ElevatedButton.styleFrom(backgroundColor: AppColors.statusError) : null,
-                  icon: _busy
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Icon(failed ? Icons.event_repeat : Icons.check_circle_outline),
-                  label: Text(failed ? 'Ghi nhận không giao được' : 'Xác nhận đã giao'),
+                child: ActionButton(
+                  label: failed ? 'Ghi nhận không giao được' : 'Xác nhận đã giao',
+                  icon: failed ? Icons.event_repeat : Icons.check_circle_outline,
+                  tone: failed ? ActionTone.danger : ActionTone.primary,
+                  busy: _busy,
+                  onPressed: draft.isValid ? () => _submit(delivery, lines) : null,
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Which trip and which attempt this form ends, so the driver never closes the wrong one.
+class _TripBanner extends StatelessWidget {
+  const _TripBanner({required this.delivery});
+
+  final Delivery delivery;
+
+  @override
+  Widget build(BuildContext context) {
+    final attempt = delivery.activeAttempt!;
+    final address = delivery.address.fullAddress;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
+            child: const Icon(Icons.local_shipping, color: Colors.white, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${delivery.deliveryNumber} · lần ${attempt.attemptNumber}',
+                  style: AppTextStyles.caption.copyWith(color: AppColors.primaryDark, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  delivery.address.recipientName ?? 'Chưa có tên người nhận',
+                  style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.w700),
+                ),
+                if (address.isNotEmpty)
+                  Text(address, style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The reasons as large tiles, two per row: one tap, no menu to open on the road.
+class _ReasonPicker extends StatelessWidget {
+  const _ReasonPicker({required this.selected, required this.enabled, required this.onSelected});
+
+  final String? selected;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  static const _icons = <String, IconData>{
+    'CUSTOMER_ABSENT': Icons.person_off_outlined,
+    'UNREACHABLE': Icons.phone_disabled_outlined,
+    'CUSTOMER_REFUSED': Icons.do_not_disturb_alt_outlined,
+    'DAMAGED': Icons.broken_image_outlined,
+    'WEATHER': Icons.thunderstorm_outlined,
+    'VEHICLE_ISSUE': Icons.two_wheeler,
+    'ADDRESS_ISSUE': Icons.wrong_location_outlined,
+    'OTHER': Icons.more_horiz,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 8) / 2;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final entry in failureReasonLabels.entries)
+              SizedBox(
+                width: width,
+                child: _ReasonTile(
+                  key: ValueKey('reason-${entry.key}'),
+                  label: entry.value,
+                  icon: _icons[entry.key] ?? Icons.more_horiz,
+                  selected: entry.key == selected,
+                  onTap: enabled ? () => onSelected(entry.key) : null,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ReasonTile extends StatelessWidget {
+  const _ReasonTile({super.key, required this.label, required this.icon, required this.selected, required this.onTap});
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.primaryDark : AppColors.textSecondary;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? AppColors.primaryLight : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: selected ? AppColors.primary : AppColors.borderSubtle, width: selected ? 1.6 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(selected ? Icons.check_circle : icon, size: 20, color: selected ? AppColors.primary : color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.bodySmall.copyWith(
+                        color: selected ? AppColors.primaryDark : AppColors.textPrimary,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -289,12 +484,18 @@ class _CarriedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(child: Text(line.line.productName, style: AppTextStyles.bodyMedium)),
-        const SizedBox(width: 8),
-        Text('${line.maxPacks} ${line.line.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
-      ],
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle, size: 20, color: AppColors.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text(line.line.productName, style: AppTextStyles.bodyMedium)),
+          const SizedBox(width: 8),
+          Text('${line.maxPacks} ${line.line.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+        ],
+      ),
     );
   }
 }
@@ -311,12 +512,8 @@ class _PackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final id = line.line.id;
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.borderSubtle),
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
       child: Row(
         children: [
           Expanded(
@@ -335,18 +532,22 @@ class _PackRow extends StatelessWidget {
           IconButton(
             key: ValueKey('minus-$id'),
             tooltip: 'Giảm',
+            iconSize: 34,
+            color: AppColors.primary,
             onPressed: value > 0 ? () => onChanged(value - 1) : null,
-            icon: const Icon(Icons.remove_circle_outline),
+            icon: const Icon(Icons.remove_circle),
           ),
           SizedBox(
-            width: 32,
-            child: Text('$value', textAlign: TextAlign.center, style: AppTextStyles.h4),
+            width: 36,
+            child: Text('$value', textAlign: TextAlign.center, style: AppTextStyles.h3),
           ),
           IconButton(
             key: ValueKey('plus-$id'),
             tooltip: 'Tăng',
+            iconSize: 34,
+            color: AppColors.primary,
             onPressed: value < line.maxPacks ? () => onChanged(value + 1) : null,
-            icon: const Icon(Icons.add_circle_outline),
+            icon: const Icon(Icons.add_circle),
           ),
         ],
       ),

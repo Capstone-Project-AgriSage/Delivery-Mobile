@@ -8,6 +8,13 @@ class LocationSample {
   final double? accuracyMeters;
   final DateTime recordedAt;
 
+  factory LocationSample.fromJson(Map<String, dynamic> json) => LocationSample(
+        latitude: (json['latitude'] as num?)?.toDouble() ?? 0,
+        longitude: (json['longitude'] as num?)?.toDouble() ?? 0,
+        accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble(),
+        recordedAt: DateTime.tryParse(json['recordedAt'] as String? ?? '')?.toUtc() ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      );
+
   Map<String, dynamic> toJson() => {
         'latitude': latitude,
         'longitude': longitude,

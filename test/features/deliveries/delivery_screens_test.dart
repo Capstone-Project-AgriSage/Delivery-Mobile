@@ -220,12 +220,36 @@ void main() {
       }
     });
 
-    testWidgets('says so when there is nothing to deliver', (tester) async {
+    testWidgets('says so when there is nothing to deliver, with no button to press', (tester) async {
       repo.byStatus.clear();
       repo.everyStatus = const [];
       await pump(tester);
 
       expect(find.text('Hiện chưa có chuyến nào cần giao.'), findsOneWidget);
+      expect(find.text('Xem chuyến cần giao'), findsNothing);
+    });
+
+    testWidgets("the top shows the date in Vietnam, not the phone's", (tester) async {
+      await pump(tester);
+
+      // 20:30 UTC on Thursday the 8th is 03:30 on Friday the 9th in Vietnam.
+      expect(find.text('Thứ Sáu, 09/10/2026'), findsOneWidget);
+    });
+
+    test('greets the driver as "tài xế", without repeating it when the name already ends in it', () {
+      expect(OverviewScreen.greeting('Lê Văn Tài'), 'Xin chào tài xế Lê Văn Tài');
+      expect(OverviewScreen.greeting('TEST-L2-10051924 Tài xế'), 'Xin chào tài xế TEST-L2-10051924');
+      expect(OverviewScreen.greeting(''), 'Xin chào tài xế');
+    });
+
+    testWidgets('the big button opens the trips to deliver', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Xem chuyến cần giao'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DL-0001'), findsOneWidget);
+      expect(find.text('DL-0002'), findsOneWidget);
     });
 
     testWidgets('a card opens the matching tab of the list', (tester) async {

@@ -3,6 +3,7 @@ import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_attempt_logic.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
+import 'package:delivery_mobile/features/deliveries/data/delivery_labels.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
 import 'package:delivery_mobile/features/deliveries/data/proof_photo.dart';
@@ -11,6 +12,7 @@ import 'package:delivery_mobile/features/deliveries/providers/delivery_providers
 import 'package:delivery_mobile/features/deliveries/screens/attempt_complete_screen.dart';
 import 'package:delivery_mobile/features/deliveries/screens/delivery_detail_screen.dart';
 import 'package:delivery_mobile/features/deliveries/screens/incident_report_screen.dart';
+import 'package:delivery_mobile/features/deliveries/widgets/delivery_mini_map.dart';
 import 'package:delivery_mobile/router/app_router.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +21,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../support/delivery_detail_fixtures.dart';
 import '../../support/delivery_fixtures.dart';
+import '../../support/map_fakes.dart';
 import '../../support/photo_fakes.dart';
 import '../../support/session_fakes.dart';
 import 'delivery_attempt_logic_test.dart' show runningDelivery;
@@ -34,6 +37,10 @@ void main() {
   });
 
   Future<GoRouter> pump(WidgetTester tester, {String start = '/deliveries/d-1'}) async {
+    // A phone screen (411 x 914), like the drivers' phones, rather than the default 800 x 600 test window.
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.reset);
     final router = GoRouter(
       initialLocation: start,
       routes: [
@@ -57,6 +64,7 @@ void main() {
           proofPhotoServiceProvider.overrideWithValue(camera),
           urlOpenerProvider.overrideWithValue((uri) async => true),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
+          mapTileProviderProvider.overrideWithValue(BlankTileProvider()),
         ],
         child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
       ),
@@ -80,6 +88,14 @@ void main() {
   Finder submit(String label) => find.widgetWithText(ElevatedButton, label);
 
   bool enabled(WidgetTester tester, Finder button) => tester.widget<ElevatedButton>(button).onPressed != null;
+
+  /// Taps a reason tile, scrolled clear of the submit bar first.
+  Future<void> pickReason(WidgetTester tester, String reason) async {
+    await Scrollable.ensureVisible(tester.element(find.text(reason)), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(reason));
+    await tester.pumpAndSettle();
+  }
 
   Future<void> choose(WidgetTester tester, String field, String option) async {
     await tester.tap(find.text(field));
@@ -115,7 +131,7 @@ void main() {
 
       await tester.tap(find.text('Không giao được'));
       await tester.pumpAndSettle();
-      expect(find.text('Lý do không giao được *'), findsOneWidget);
+      expect(find.text('LÝ DO KHÔNG GIAO ĐƯỢC *'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
 
@@ -134,7 +150,8 @@ void main() {
       expect(find.text('5 Thùng'), findsOneWidget);
       expect(find.text('Nhập tên người nhận.'), findsOneWidget);
       expect(enabled(tester, submit('Xác nhận đã giao')), isFalse);
-      expect(find.text('Lý do phần chưa giao *'), findsNothing, reason: 'a full delivery needs no reason');
+      expect(find.text('LÝ DO PHẦN CHƯA GIAO *'), findsNothing, reason: 'a full delivery needs no reason');
+      expect(find.byKey(const ValueKey('reason-CUSTOMER_ABSENT')), findsNothing);
     });
 
     testWidgets('names what is missing as the driver fills the form in', (tester) async {
@@ -351,8 +368,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Chọn lý do cho phần chưa giao.'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Lý do phần chưa giao *'));
-      await choose(tester, 'Lý do phần chưa giao *', 'Khách vắng nhà');
+      await pickReason(tester, 'Khách vắng nhà');
       expect(enabled(tester, submit('Xác nhận đã giao')), isTrue);
     });
 
@@ -372,8 +388,7 @@ void main() {
       await tester.ensureVisible(find.text('Chụp ảnh'));
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Lý do phần chưa giao *'));
-      await choose(tester, 'Lý do phần chưa giao *', 'Thời tiết xấu');
+      await pickReason(tester, 'Thời tiết xấu');
 
       await tester.tap(submit('Xác nhận đã giao'));
       await tester.pumpAndSettle();
@@ -396,7 +411,7 @@ void main() {
       expect(find.text('Chọn lý do không giao được.'), findsOneWidget);
       expect(enabled(tester, submit('Ghi nhận không giao được')), isFalse);
 
-      await choose(tester, 'Lý do không giao được *', 'Khách vắng nhà');
+      await pickReason(tester, 'Khách vắng nhà');
       expect(enabled(tester, submit('Ghi nhận không giao được')), isTrue);
     });
 
@@ -407,7 +422,7 @@ void main() {
         return retry;
       };
       await openForm(tester, AttemptOutcome.failed);
-      await choose(tester, 'Lý do không giao được *', 'Khách vắng nhà');
+      await pickReason(tester, 'Khách vắng nhà');
       await tester.enterText(find.widgetWithText(TextField, 'Ghi chú'), 'Gọi 3 lần không nghe máy');
 
       await tester.tap(submit('Ghi nhận không giao được'));
@@ -424,12 +439,35 @@ void main() {
       expect(find.text('Chờ giao lại'), findsWidgets);
     });
 
+    testWidgets('every reason is a tile, and a second tap on another one replaces the first', (tester) async {
+      repo.onComplete = (id, attemptId, request) async => repo.details[id]!;
+      await openForm(tester, AttemptOutcome.failed);
+
+      for (final code in failureReasonLabels.keys) {
+        expect(find.byKey(ValueKey('reason-$code')), findsOneWidget, reason: code);
+      }
+      await pickReason(tester, 'Khách vắng nhà');
+      await pickReason(tester, 'Sự cố xe');
+      expect(tester.getSemantics(find.byKey(const ValueKey('reason-VEHICLE_ISSUE'))), isSemantics(isSelected: true));
+      expect(tester.getSemantics(find.byKey(const ValueKey('reason-CUSTOMER_ABSENT'))), isSemantics(isSelected: false));
+
+      await tester.tap(submit('Ghi nhận không giao được'));
+      await tester.pumpAndSettle();
+      expect(repo.completions.single.request.failureReasonCode, 'VEHICLE_ISSUE');
+    });
+
+    testWidgets('the form names the trip and the attempt it ends', (tester) async {
+      await openForm(tester, AttemptOutcome.full);
+
+      expect(find.textContaining('· lần 1'), findsOneWidget);
+    });
+
     testWidgets('a refusal by the server stays on the form with its message', (tester) async {
       repo.onComplete = (id, attemptId, request) async {
         throw const AppException(kind: AppErrorKind.validation, message: 'Thông tin chưa hợp lệ.', statusCode: 400);
       };
       await openForm(tester, AttemptOutcome.failed);
-      await choose(tester, 'Lý do không giao được *', 'Khách vắng nhà');
+      await pickReason(tester, 'Khách vắng nhà');
 
       await tester.tap(submit('Ghi nhận không giao được'));
       await tester.pumpAndSettle();

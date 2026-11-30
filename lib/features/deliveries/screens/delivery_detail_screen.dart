@@ -8,7 +8,10 @@ import '../../../core/constants/app_text_styles.dart';
 import '../../../core/labels/status_label.dart';
 import '../../../core/network/app_exception.dart';
 import '../../../core/utils/vn_time.dart';
+import '../../../core/widgets/action_button.dart';
 import '../../../core/widgets/error_retry_view.dart';
+import '../../../core/widgets/section_card.dart';
+import '../../../core/widgets/step_progress.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../router/app_router.dart';
 import '../data/delivery_attempt_logic.dart';
@@ -19,6 +22,7 @@ import '../data/delivery_rules.dart';
 import '../data/position_source.dart';
 import '../providers/delivery_detail_providers.dart';
 import '../providers/location_tracker.dart';
+import '../widgets/delivery_mini_map.dart';
 
 /// One delivery slip: who and where, what to carry (with lots and expiry dates), what happened on earlier attempts, and
 /// the one thing the driver can do next.
@@ -94,7 +98,19 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(16),
             children: [
+              DeliveryMiniMap(delivery: data.delivery),
               _Header(delivery: data.delivery),
+              if (data.delivery.status == DeliveryStatus.delivered) ...[
+                const SizedBox(height: 12),
+                const _Notice(icon: Icons.check_circle_outline, text: 'Đã hoàn tất giao hàng cho phiếu này.', success: true),
+              ],
+              if (data.delivery.status == DeliveryStatus.cancelled) ...[
+                const SizedBox(height: 12),
+                _Notice(
+                  icon: Icons.cancel_outlined,
+                  text: 'Phiếu đã bị hủy${data.delivery.cancelReason == null ? '' : ' — lý do: ${data.delivery.cancelReason}'}.',
+                ),
+              ],
               const SizedBox(height: 12),
               _Recipient(
                 delivery: data.delivery,
@@ -111,17 +127,6 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
                 const SizedBox(height: 12),
                 _Incidents(incidents: data.incidents, failed: data.incidentsFailed),
               ],
-              if (data.delivery.status == DeliveryStatus.delivered) ...[
-                const SizedBox(height: 12),
-                const _Notice(icon: Icons.check_circle_outline, text: 'Đã hoàn tất giao hàng cho phiếu này.', success: true),
-              ],
-              if (data.delivery.status == DeliveryStatus.cancelled) ...[
-                const SizedBox(height: 12),
-                _Notice(
-                  icon: Icons.cancel_outlined,
-                  text: 'Phiếu đã bị hủy${data.delivery.cancelReason == null ? '' : ' — lý do: ${data.delivery.cancelReason}'}.',
-                ),
-              ],
             ],
           ),
         ),
@@ -137,12 +142,14 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
           icon: Icons.hourglass_top,
           text: 'Chờ cửa hàng bấm Xuất phát. Sau đó bạn mới bắt đầu giao được.',
         ),
-      DeliveryAction.start => ElevatedButton.icon(
-          onPressed: _busy ? null : () => _act(ref.read(deliveryDetailProvider(widget.deliveryId).notifier).startAttempt, done: 'Đã bắt đầu giao.'),
-          icon: _busy
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : const Icon(Icons.local_shipping_outlined),
-          label: Text(delivery.attempts.isEmpty ? 'Bắt đầu chuyến giao' : 'Bắt đầu giao lại'),
+      DeliveryAction.start => SizedBox(
+          width: double.infinity,
+          child: ActionButton(
+            label: delivery.attempts.isEmpty ? 'Bắt đầu chuyến giao' : 'Bắt đầu giao lại',
+            icon: Icons.local_shipping_outlined,
+            busy: _busy,
+            onPressed: () => _act(ref.read(deliveryDetailProvider(widget.deliveryId).notifier).startAttempt, done: 'Đã bắt đầu giao.'),
+          ),
         ),
       DeliveryAction.finish => Column(
           mainAxisSize: MainAxisSize.min,
@@ -154,7 +161,7 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
                 Expanded(
                   child: Text(
                     'Đang giao (lần ${delivery.activeAttempt!.attemptNumber}).',
-                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600),
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.primary, fontWeight: FontWeight.w700),
                   ),
                 ),
                 TextButton.icon(
@@ -166,35 +173,35 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               ],
             ),
             _LocationSharing(attemptId: delivery.activeAttempt!.id),
-            const SizedBox(height: 4),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: ActionButton(
+                label: 'Giao hết',
+                icon: Icons.check_circle_outline,
+                onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+              ),
+            ),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.failed)),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 50),
-                      foregroundColor: AppColors.statusError,
-                      side: const BorderSide(color: AppColors.statusError),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                    ),
-                    child: const Text('Không giao được', textAlign: TextAlign.center),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
+                  child: ActionButton(
+                    label: 'Một phần',
+                    filled: false,
+                    tone: ActionTone.neutral,
+                    height: 50,
                     onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.partial)),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 4)),
-                    child: const Text('Một phần'),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
-                    style: ElevatedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 4)),
-                    child: const Text('Giao hết'),
+                  child: ActionButton(
+                    label: 'Không giao được',
+                    filled: false,
+                    tone: ActionTone.danger,
+                    height: 50,
+                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.failed)),
                   ),
                 ),
               ],
@@ -204,40 +211,28 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
     };
     if (content == null) return null;
     return Container(
-      decoration: const BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.borderSubtle))),
-      child: SafeArea(child: Padding(padding: const EdgeInsets.all(12), child: content)),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        boxShadow: [BoxShadow(color: Color(0x1A000000), blurRadius: 16, offset: Offset(0, -4))],
+      ),
+      child: SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 12), child: content)),
     );
   }
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.child});
+  const _Card({required this.title, required this.child, this.icon, this.count, this.collapsible = false});
 
   final String? title;
   final Widget child;
+  final IconData? icon;
+  final int? count;
+  final bool collapsible;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title != null) ...[
-            Text(title!.toUpperCase(), style: AppTextStyles.labelSmall.copyWith(color: AppColors.textSecondary)),
-            const SizedBox(height: 10),
-          ],
-          child,
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      SectionCard(title: title, icon: icon, count: count, collapsible: collapsible, child: child);
 }
 
 class _Header extends StatelessWidget {
@@ -245,9 +240,21 @@ class _Header extends StatelessWidget {
 
   final Delivery delivery;
 
+  static const _steps = ['Phân công', 'Xuất phát', 'Đang giao', 'Hoàn tất'];
+
+  /// Where the trip is: the step being done or waited for (every step done once delivered).
+  static int? stepOf(Delivery delivery) => switch (delivery.status) {
+        DeliveryStatus.draft => 0,
+        DeliveryStatus.assigned || DeliveryStatus.retryPending || DeliveryStatus.partiallyDelivered => 1,
+        DeliveryStatus.outForDelivery => 2,
+        DeliveryStatus.delivered => _steps.length,
+        _ => null,
+      };
+
   @override
   Widget build(BuildContext context) {
     final status = labelOf(deliveryStatusLabels, delivery.status);
+    final step = stepOf(delivery);
     return _Card(
       title: null,
       child: Column(
@@ -266,6 +273,10 @@ class _Header extends StatelessWidget {
             'Đơn gốc: ${delivery.orderNumber} · Hẹn giao: ${delivery.scheduledAt == null ? 'chưa hẹn giờ' : formatVnDateTime(delivery.scheduledAt)}',
             style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
           ),
+          if (step != null) ...[
+            const SizedBox(height: 16),
+            StepProgress(key: const Key('delivery-progress'), steps: _steps, current: step),
+          ],
         ],
       ),
     );
@@ -287,41 +298,77 @@ class _Recipient extends StatelessWidget {
 
     return _Card(
       title: 'Người nhận',
+      icon: Icons.person_pin_circle_outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Expanded(
-                child: Text(
-                  address.recipientName ?? '—',
-                  style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(address.recipientName ?? '—', style: AppTextStyles.h4),
+                    if (phone != null) ...[
+                      const SizedBox(height: 2),
+                      InkWell(
+                        onTap: onCall,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            phone,
+                            style: AppTextStyles.bodyMedium.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (phone != null)
-                TextButton.icon(
-                  onPressed: onCall,
-                  icon: const Icon(Icons.phone_outlined, size: 18),
-                  label: Text(phone),
+                // A big round button: calling the customer is the most frequent action on the road.
+                Material(
+                  color: AppColors.primary,
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    key: const Key('call-recipient'),
+                    tooltip: 'Gọi người nhận',
+                    onPressed: onCall,
+                    iconSize: 26,
+                    padding: const EdgeInsets.all(12),
+                    icon: const Icon(Icons.phone, color: Colors.white),
+                  ),
                 ),
             ],
           ),
-          const SizedBox(height: 4),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(padding: EdgeInsets.only(top: 2), child: Icon(Icons.place_outlined, size: 18, color: AppColors.textMuted)),
-              const SizedBox(width: 6),
-              Expanded(child: Text(text.isEmpty ? '—' : text, style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary))),
-            ],
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(padding: EdgeInsets.only(top: 2), child: Icon(Icons.place, size: 18, color: AppColors.statusError)),
+                const SizedBox(width: 8),
+                Expanded(child: Text(text.isEmpty ? '—' : text, style: AppTextStyles.bodyMedium)),
+              ],
+            ),
           ),
           if (mapsUri(address) != null) ...[
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: onMap,
-              icon: const Icon(Icons.map_outlined, size: 18),
-              label: const Text('Mở bản đồ'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onMap,
+                icon: const Icon(Icons.directions, size: 20),
+                label: const Text('Mở bản đồ'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
             ),
           ],
           if (delivery.note != null) ...[
@@ -329,8 +376,15 @@ class _Recipient extends StatelessWidget {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
-              child: Text(delivery.note!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+              decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(10)),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.sticky_note_2_outlined, size: 18, color: AppColors.statusWarning),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(delivery.note!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary))),
+                ],
+              ),
             ),
           ],
         ],
@@ -348,6 +402,8 @@ class _Items extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Card(
       title: 'Hàng cần giao',
+      icon: Icons.inventory_2_outlined,
+      count: delivery.items.length,
       child: Column(
         children: [
           for (var i = 0; i < delivery.items.length; i++) ...[
@@ -405,6 +461,9 @@ class _Attempts extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Card(
       title: 'Lịch sử các lần giao',
+      icon: Icons.history,
+      count: attempts.length,
+      collapsible: true,
       child: Column(
         children: [
           for (var i = 0; i < attempts.length; i++) ...[
@@ -474,6 +533,9 @@ class _Incidents extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Card(
       title: 'Sự cố đã báo',
+      icon: Icons.report_gmailerrorred_outlined,
+      count: failed ? null : incidents.length,
+      collapsible: true,
       child: failed
           ? Text('Chưa đọc được danh sách sự cố. Kéo xuống để tải lại.', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary))
           : Column(

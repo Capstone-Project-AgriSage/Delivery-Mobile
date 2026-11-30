@@ -1,16 +1,21 @@
 import 'package:delivery_mobile/core/network/app_exception.dart';
+import 'package:delivery_mobile/core/widgets/status_badge.dart';
+import 'package:delivery_mobile/core/widgets/step_progress.dart';
 import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_detail_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
+import 'package:delivery_mobile/features/deliveries/data/location_sample.dart';
 import 'package:delivery_mobile/features/deliveries/data/position_source.dart';
 import 'package:delivery_mobile/features/deliveries/providers/delivery_detail_providers.dart';
 import 'package:delivery_mobile/features/deliveries/providers/delivery_providers.dart';
 import 'package:delivery_mobile/features/deliveries/screens/delivery_detail_screen.dart';
 import 'package:delivery_mobile/features/deliveries/screens/delivery_list_screen.dart';
+import 'package:delivery_mobile/features/deliveries/widgets/delivery_mini_map.dart';
 import 'package:delivery_mobile/router/app_router.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/delivery_detail_fixtures.dart';
 import '../../support/delivery_fixtures.dart';
 import '../../support/location_fakes.dart';
+import '../../support/map_fakes.dart';
 import '../../support/session_fakes.dart';
 
 void main() {
@@ -66,6 +72,7 @@ void main() {
           }),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
           positionSourceProvider.overrideWithValue(gps),
+          mapTileProviderProvider.overrideWithValue(BlankTileProvider()),
         ],
         child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
       ),
@@ -84,7 +91,7 @@ void main() {
       await pump(tester);
 
       expect(find.text('DL-20261008-0001'), findsWidgets);
-      expect(find.text('Đang giao'), findsOneWidget);
+      expect(find.widgetWithText(StatusBadge, 'Đang giao'), findsOneWidget);
       expect(find.textContaining('Đơn gốc: OD-20261008-0003 · Hẹn giao: 08:30 09/10/2026'), findsOneWidget);
       expect(find.text('Nguyễn Văn An'), findsOneWidget);
       expect(find.text('0912 345 678'), findsOneWidget);
@@ -111,6 +118,15 @@ void main() {
       expect(opened.single.toString(), 'tel:0912345678');
     });
 
+    testWidgets('the round call button dials the same number', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.byKey(const Key('call-recipient')));
+      await tester.pumpAndSettle();
+
+      expect(opened.single.toString(), 'tel:0912345678');
+    });
+
     testWidgets('the map button opens a map on the written address when there are no coordinates', (tester) async {
       await pump(tester);
 
@@ -127,6 +143,9 @@ void main() {
       );
       await pump(tester);
 
+      // With the map on top the button sits lower: scroll it clear of the action bar first.
+      await Scrollable.ensureVisible(tester.element(find.text('Mở bản đồ')), alignment: 0.3);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Mở bản đồ'));
       await tester.pumpAndSettle();
 
@@ -138,7 +157,7 @@ void main() {
       await pump(tester);
 
       expect(find.text('Mở bản đồ'), findsNothing);
-      expect(find.byIcon(Icons.phone_outlined), findsNothing);
+      expect(find.byKey(const Key('call-recipient')), findsNothing);
     });
 
     testWidgets('says so when no app can open the link', (tester) async {
@@ -333,6 +352,135 @@ void main() {
       expect(find.byKey(const Key('location-sharing')), findsNothing);
       expect(find.byKey(const Key('location-off')), findsNothing);
       expect(gps.watches, 0);
+    });
+  });
+
+  group('steps and map', () {
+    const withCoordinates = DeliveryAddress(
+      recipientName: 'Nguyễn Văn An',
+      recipientPhone: '0912 345 678',
+      addressLine: 'Ấp 2',
+      latitude: 10.0452,
+      longitude: 105.7469,
+    );
+
+    StepProgress progress(WidgetTester tester) => tester.widget<StepProgress>(find.byKey(const Key('delivery-progress')));
+
+    testWidgets('the steps show where the trip is', (tester) async {
+      await pump(tester);
+
+      expect(progress(tester).steps, ['Phân công', 'Xuất phát', 'Đang giao', 'Hoàn tất']);
+      expect(progress(tester).current, 2, reason: 'out for delivery: the driver is on "Đang giao"');
+    });
+
+    testWidgets('a trip waiting for the store is on "Xuất phát", a delivered one has every step done', (tester) async {
+      repo.details['d-1'] = detailOf(status: DeliveryStatus.assigned);
+      await pump(tester);
+      expect(progress(tester).current, 1);
+
+      repo.details['d-1'] = detailOf(status: DeliveryStatus.delivered);
+      await tester.fling(find.byType(ListView).first, const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(progress(tester).current, 4);
+    });
+
+    testWidgets('a cancelled slip shows no steps', (tester) async {
+      repo.details['d-1'] = detailOf(status: DeliveryStatus.cancelled);
+      await pump(tester);
+
+      expect(find.byKey(const Key('delivery-progress')), findsNothing);
+    });
+
+    testWidgets('there is no map without coordinates and without a position', (tester) async {
+      await pump(tester);
+
+      expect(find.byKey(const Key('delivery-mini-map')), findsNothing);
+      expect(find.byType(FlutterMap), findsNothing);
+      expect(find.text('Mở bản đồ'), findsOneWidget, reason: 'the written address still opens a map app');
+    });
+
+    testWidgets('the map marks the address and never leaves the store region', (tester) async {
+      repo.details['d-1'] = detailOf(address: withCoordinates);
+      await pump(tester);
+
+      expect(find.byKey(const Key('delivery-mini-map')), findsOneWidget);
+      expect(find.text('Điểm giao'), findsOneWidget);
+      expect(find.text('Bạn'), findsNothing, reason: 'no attempt runs, so there is no driver to show');
+
+      final options = tester.widget<FlutterMap>(find.byType(FlutterMap)).options;
+      expect(options.minZoom, DeliveryMiniMap.minMapZoom);
+      final constraint = options.cameraConstraint;
+      expect(constraint, isA<ContainCamera>());
+      expect((constraint as ContainCamera).bounds, DeliveryMiniMap.storeRegion);
+      expect(tester.widget<TileLayer>(find.byType(TileLayer)).tileBounds, DeliveryMiniMap.storeRegion,
+          reason: 'no tile outside the region is ever loaded');
+    });
+
+    testWidgets("the driver's running attempt adds where they are and the way they came, read again every 15 s",
+        (tester) async {
+      repo.details['d-1'] = detailOf(address: withCoordinates, attempts: [attemptOf(status: AttemptStatus.inProgress, by: 'u1')]);
+      repo.routes['att-1'] = [
+        LocationSample(latitude: 10.03, longitude: 105.76, recordedAt: DateTime.utc(2026, 10, 8, 2, 1)),
+        LocationSample(latitude: 10.04, longitude: 105.75, recordedAt: DateTime.utc(2026, 10, 8, 2, 2)),
+      ];
+      await pump(tester, settle: false);
+
+      expect(find.text('Bạn'), findsOneWidget);
+      expect(find.byType(PolylineLayer), findsOneWidget);
+      final reads = repo.calls.where((c) => c['route'] == 'att-1').length;
+
+      await tester.pump(DeliveryMiniMap.refreshEvery);
+      await tester.pump();
+      expect(repo.calls.where((c) => c['route'] == 'att-1').length, greaterThan(reads));
+    });
+
+    testWidgets('the history folds away with a tap on its title', (tester) async {
+      repo.details['d-1'] = detailOf(
+        attempts: [attemptOf(number: 1, status: AttemptStatus.failed, failure: 'CUSTOMER_ABSENT', note: 'Gọi không nghe máy')],
+      );
+      await pump(tester);
+      final title = find.text('LỊCH SỬ CÁC LẦN GIAO');
+      await tester.scrollUntilVisible(title, 200, scrollable: find.byType(Scrollable).first);
+      await Scrollable.ensureVisible(tester.element(title), alignment: 0.3);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Gọi không nghe máy'), findsOneWidget);
+
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Gọi không nghe máy'), findsNothing);
+
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Gọi không nghe máy'), findsOneWidget);
+    });
+  });
+
+  group('the running trip on the list', () {
+    testWidgets('sits on top of the list and one tap goes back to its slip', (tester) async {
+      repo.byStatus[DeliveryStatus.outForDelivery] = [delivery(id: 'd-1', number: 'DL-20261008-0001')];
+      repo.details['d-1'] = detailOf(attempts: [attemptOf(status: AttemptStatus.inProgress, by: 'u1')]);
+      await pump(tester, settle: false);
+
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const Key('running-trip')), findsOneWidget);
+      expect(find.text('ĐANG GIAO · DL-20261008-0001 · lần 1'), findsOneWidget);
+      expect(find.text('Đang chia sẻ vị trí'), findsOneWidget);
+
+      await tester.tap(find.text('Tiếp tục giao'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Đang giao (lần 1).'), findsOneWidget);
+    });
+
+    testWidgets('is not there when nothing is being delivered from this phone', (tester) async {
+      repo.byStatus[DeliveryStatus.outForDelivery] = [delivery(id: 'd-1', number: 'DL-20261008-0001')];
+      await pump(tester, start: '/deliveries');
+
+      expect(find.byKey(const Key('running-trip')), findsNothing);
     });
   });
 
