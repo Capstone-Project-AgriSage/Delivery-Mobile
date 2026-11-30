@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -49,7 +50,12 @@ class LocationTracker extends Notifier<TrackingState> {
   static const deliveryKey = 'tracking.deliveryId';
   static const attemptKey = 'tracking.attemptId';
 
+  /// Without a GPS position for this long, the phone's last known position is sent instead (if it is recent enough).
+  static const quietAfter = Duration(seconds: 40);
+  static const lastKnownMaxAge = Duration(minutes: 2);
+
   final _buffer = LocationBuffer(capacity: 500);
+  DateTime? _lastSampleAt;
   StreamSubscription<LocationSample>? _positions;
   Timer? _timer;
   Future<void>? _sending;
@@ -57,9 +63,11 @@ class LocationTracker extends Notifier<TrackingState> {
 
   @override
   TrackingState build() {
-    // Signing out ends the sharing of this phone.
+    // Signing out ends the sharing of this phone. Once the session is known (it is read from storage after the app
+    // starts), a trip that was running when the app was closed shares again.
     ref.listen<String?>(sessionUserIdProvider, (previous, next) {
       if (next == null && state.attemptId != null) unawaited(stop(send: false));
+      if (next != null && previous == null) unawaited(resume());
     });
     ref.onDispose(_cancel);
     return const TrackingState();
@@ -96,8 +104,9 @@ class LocationTracker extends Notifier<TrackingState> {
       await _remember(deliveryId, attemptId);
       if (access != LocationAccess.granted) return;
 
-      _positions = source.watch().listen(_onPosition, onError: (Object _) {});
-      _timer = Timer.periodic(flushInterval, (_) => unawaited(flushNow()));
+      _positions = source.watch().listen(_onPosition, onError: (Object error) => _log('position error: $error'));
+      _log('sharing attempt $attemptId');
+      _timer = Timer.periodic(flushInterval, (_) => unawaited(tick()));
     } finally {
       _starting = null;
     }
@@ -132,11 +141,36 @@ class LocationTracker extends Notifier<TrackingState> {
   /// Sends what is waiting now (before completing an attempt, so the last points are not refused afterwards).
   Future<void> flushNow() => _sending ??= _send().whenComplete(() => _sending = null);
 
+  /// One round of the timer: when the GPS has been quiet (standing still indoors, where Android holds the high-accuracy
+  /// stream waiting for satellites), adds the phone's recent last known position; then sends what is waiting.
+  @visibleForTesting
+  Future<void> tick() async {
+    if (state.isSharing && _buffer.isEmpty) {
+      final now = DateTime.now();
+      final quiet = _lastSampleAt == null || now.difference(_lastSampleAt!) >= quietAfter;
+      if (quiet) {
+        try {
+          final last = await ref.read(positionSourceProvider).lastKnown();
+          if (last != null &&
+              now.difference(last.recordedAt) <= lastKnownMaxAge &&
+              (_lastSampleAt == null || last.recordedAt.isAfter(_lastSampleAt!))) {
+            _log('using the last known position');
+            _onPosition(last);
+          }
+        } catch (_) {
+          // No last known position on this phone: wait for the GPS.
+        }
+      }
+    }
+    await flushNow();
+  }
+
   /// Stops sharing. [send] first sends what is waiting (the attempt still runs).
   Future<void> stop({bool send = true}) async {
     if (send) await flushNow();
     _cancel();
     _buffer.clear();
+    _lastSampleAt = null;
     state = const TrackingState();
     await _forget();
   }
@@ -157,6 +191,8 @@ class LocationTracker extends Notifier<TrackingState> {
 
   void _onPosition(LocationSample sample) {
     _buffer.add(sample);
+    _lastSampleAt = sample.recordedAt;
+    _log('position at ${sample.recordedAt.toIso8601String()} ±${sample.accuracyMeters?.round()} m, waiting ${_buffer.length}');
     state = state.copyWith(pending: _buffer.length);
     if (_buffer.length >= batchSize) unawaited(flushNow());
   }
@@ -171,7 +207,9 @@ class LocationTracker extends Notifier<TrackingState> {
       try {
         await ref.read(deliveryRepositoryProvider).sendLocations(deliveryId, attemptId, batch);
         _buffer.drop(batch.length);
+        _log('sent ${batch.length}');
       } on AppException catch (error) {
+        _log('send failed: ${error.statusCode} ${error.kind.name}');
         switch (error.statusCode) {
           case 409 || 400:
             // 409: the same points arrived twice at once (already stored). 400: points the server will never take.
@@ -189,6 +227,11 @@ class LocationTracker extends Notifier<TrackingState> {
       if (state.attemptId != attemptId) return;
       state = state.copyWith(pending: _buffer.length, lastSentAt: DateTime.now());
     }
+  }
+
+  // Debug builds only; never coordinates.
+  void _log(String message) {
+    if (kDebugMode) debugPrint('LocationTracker: $message');
   }
 
   void _cancel() {

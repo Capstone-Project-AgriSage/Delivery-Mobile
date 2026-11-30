@@ -179,6 +179,19 @@ void main() {
     expect((await SharedPreferences.getInstance()).getString(LocationTracker.attemptKey), isNull);
   });
 
+  test('a trip saved before the app closed shares again once the session is read', () async {
+    SharedPreferences.setMockInitialValues({LocationTracker.deliveryKey: 'd-1', LocationTracker.attemptKey: 'att-1'});
+    repo.details['d-1'] = running();
+    tracker(); // the tracker exists before the session is known, as on a cold start
+    user.set(null);
+    await pumpEventQueue();
+    expect(state().attemptId, isNull);
+
+    user.set('u-1');
+    await pumpEventQueue();
+    expect(state().isSharing, isTrue);
+  });
+
   test('signing out stops sharing', () async {
     await tracker().follow(running());
     user.set(null);
@@ -186,6 +199,33 @@ void main() {
 
     expect(state().attemptId, isNull);
     expect(gps.controller.hasListener, isFalse);
+  });
+
+  test('standing still indoors (GPS quiet) sends the recent last known position', () async {
+    await tracker().follow(running());
+    final now = DateTime.now().toUtc();
+    gps.lastKnownSample = LocationSample(latitude: 10.03, longitude: 105.77, accuracyMeters: 12, recordedAt: now.subtract(const Duration(seconds: 5)));
+
+    await tracker().tick();
+    expect(repo.sentLocations.single.points.single.accuracyMeters, 12);
+
+    // The same last known position is not sent twice.
+    await tracker().tick();
+    expect(repo.sentLocations, hasLength(1));
+  });
+
+  test('a last known position that is old, or a GPS that is not quiet, adds nothing', () async {
+    await tracker().follow(running());
+    final now = DateTime.now().toUtc();
+    gps.lastKnownSample = LocationSample(latitude: 10.03, longitude: 105.77, recordedAt: now.subtract(const Duration(minutes: 5)));
+    await tracker().tick();
+    expect(repo.sentLocations, isEmpty, reason: 'older than 2 minutes');
+
+    gps.controller.add(LocationSample(latitude: 10.04, longitude: 105.74, recordedAt: now.subtract(const Duration(seconds: 10))));
+    await pumpEventQueue();
+    gps.lastKnownSample = LocationSample(latitude: 10.03, longitude: 105.77, recordedAt: now);
+    await tracker().tick();
+    expect(repo.sentLocations.single.points.single.latitude, 10.04, reason: 'the GPS spoke 10 s ago: only its point is sent');
   });
 
   test('the buffer keeps the newest 500 positions', () {
