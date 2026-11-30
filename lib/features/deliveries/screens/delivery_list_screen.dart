@@ -13,7 +13,9 @@ import '../../../core/widgets/status_badge.dart';
 import '../../../router/app_router.dart';
 import '../data/delivery_labels.dart';
 import '../data/delivery_models.dart';
+import '../providers/delivery_detail_providers.dart';
 import '../providers/delivery_providers.dart';
+import '../providers/location_tracker.dart';
 
 /// The three lists of the driver, after FE_GUIDE_FLOW_2 §D1.
 enum DeliveryTab {
@@ -128,22 +130,26 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    for (final tab in DeliveryTab.values) ...[
-                      // Wider for the longer label, so "Chờ xuất phát" and its count are not cut off.
-                      Expanded(
-                        flex: tab.label.length + 4,
-                        child: _Pill(
-                          label: tab.label,
-                          count: tabCount(tab),
-                          selected: tab == _tab,
-                          onTap: () => setState(() => _tab = tab),
+                const RunningTripCard(),
+                // One segmented control: the selected tab is a white key on a grey rail.
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: AppColors.surfaceSecondary, borderRadius: BorderRadius.circular(16)),
+                  child: Row(
+                    children: [
+                      for (final tab in DeliveryTab.values)
+                        // Wider for the longer label, so "Chờ xuất phát" and its count are not cut off.
+                        Expanded(
+                          flex: tab.label.length + 4,
+                          child: _Pill(
+                            label: tab.label,
+                            count: tabCount(tab),
+                            selected: tab == _tab,
+                            onTap: () => setState(() => _tab = tab),
+                          ),
                         ),
-                      ),
-                      if (tab != DeliveryTab.values.last) const SizedBox(width: 8),
                     ],
-                  ],
+                  ),
                 ),
                 if (_tab == DeliveryTab.waiting) ...[
                   const SizedBox(height: 10),
@@ -174,6 +180,10 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
                     hintText: 'Tìm mã phiếu, mã đơn, tên hoặc số điện thoại người nhận',
                     prefixIcon: const Icon(Icons.search, size: 20),
                     isDense: true,
+                    filled: true,
+                    fillColor: AppColors.surfaceSubtle,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
                     suffixIcon: _searchController.text.isEmpty
                         ? null
                         : IconButton(
@@ -271,16 +281,20 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = selected ? Colors.white : AppColors.textSecondary;
+    // The main tabs are keys on the segmented rail; the compact ones (waiting statuses) are outlined chips.
+    final foreground = selected ? (compact ? Colors.white : AppColors.primaryDark) : AppColors.textSecondary;
+    final background = selected ? (compact ? AppColors.primaryDark : Colors.white) : (compact ? Colors.white : Colors.transparent);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 8, vertical: compact ? 7 : 9),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 6, vertical: compact ? 8 : 11),
         decoration: BoxDecoration(
-          color: selected ? AppColors.primaryDark : Colors.white,
-          border: Border.all(color: selected ? AppColors.primaryDark : AppColors.borderSubtle),
-          borderRadius: BorderRadius.circular(20),
+          color: background,
+          border: compact ? Border.all(color: selected ? AppColors.primaryDark : AppColors.borderSubtle) : null,
+          borderRadius: BorderRadius.circular(compact ? 20 : 12),
+          boxShadow: selected && !compact ? const [BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, 2))] : null,
         ),
         alignment: Alignment.center,
         child: Row(
@@ -297,15 +311,112 @@ class _Pill extends StatelessWidget {
             if (count != null) ...[
               const SizedBox(width: 6),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
                 decoration: BoxDecoration(
-                  color: selected ? Colors.white.withValues(alpha: 0.25) : AppColors.surfaceSubtle,
+                  color: selected ? (compact ? Colors.white.withValues(alpha: 0.25) : AppColors.primary) : AppColors.surfaceDim,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text('$count', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: foreground)),
+                child: Text(
+                  '$count',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: selected ? Colors.white : AppColors.textSecondary),
+                ),
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The trip this phone is on right now (the one sharing its position), on top of the list: one tap back to it.
+class RunningTripCard extends ConsumerWidget {
+  const RunningTripCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tracking = ref.watch(locationTrackerProvider);
+    final id = tracking.deliveryId;
+    if (id == null) return const SizedBox.shrink();
+    final delivery = ref.watch(deliveryDetailProvider(id)).valueOrNull?.delivery;
+    final attempt = delivery?.activeAttempt;
+    if (delivery == null || attempt == null) return const SizedBox.shrink();
+
+    final address = delivery.address.fullAddress;
+    return Padding(
+      key: const Key('running-trip'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => context.push(AppRoutes.deliveryDetailPath(id)),
+          child: Ink(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              gradient: const LinearGradient(
+                colors: [AppColors.primaryDark, AppColors.primary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(color: Color(0xFFB9F6CA), shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'ĐANG GIAO · ${delivery.deliveryNumber} · lần ${attempt.attemptNumber}',
+                        style: AppTextStyles.caption.copyWith(color: Colors.white, fontWeight: FontWeight.w700, letterSpacing: 0.4),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(delivery.address.recipientName ?? 'Chưa có tên người nhận', style: AppTextStyles.h4.copyWith(color: Colors.white)),
+                if (address.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(address, style: AppTextStyles.bodySmall.copyWith(color: Colors.white.withValues(alpha: 0.85))),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(tracking.isSharing ? Icons.my_location : Icons.location_disabled, size: 16, color: Colors.white),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        tracking.isSharing ? 'Đang chia sẻ vị trí' : 'Chưa chia sẻ vị trí',
+                        style: AppTextStyles.caption.copyWith(color: Colors.white),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Tiếp tục giao',
+                            style: AppTextStyles.bodySmall.copyWith(color: AppColors.primaryDark, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_forward, size: 16, color: AppColors.primaryDark),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -328,41 +439,84 @@ class DeliveryCard extends StatelessWidget {
             ? 'Hẹn giao: ${formatVnDateTime(delivery.scheduledAt)}'
             : 'Chưa hẹn giờ';
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.borderSubtle),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.borderSubtle),
+            boxShadow: const [BoxShadow(color: Color(0x0D1B5E20), blurRadius: 12, offset: Offset(0, 4))],
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Flexible(child: Text(delivery.deliveryNumber, style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700))),
-                const SizedBox(width: 8),
-                StatusBadge(status),
+                // The status colour as a stripe on the left: the list reads at a glance.
+                Container(
+                  width: 6,
+                  decoration: BoxDecoration(
+                    color: status.tone.foreground,
+                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                delivery.deliveryNumber,
+                                style: AppTextStyles.caption.copyWith(color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            StatusBadge(status),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          delivery.recipientName ?? 'Chưa có tên người nhận',
+                          style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            if (delivery.province != null && delivery.province!.isNotEmpty)
+                              _Line(icon: Icons.place_outlined, text: delivery.province!),
+                            _Line(icon: Icons.schedule, text: when),
+                          ],
+                        ),
+                        const Divider(height: 20),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${delivery.itemCount} mặt hàng · Đơn ${delivery.orderNumber}',
+                                style: AppTextStyles.caption.copyWith(color: AppColors.textMuted),
+                              ),
+                            ),
+                            Text('Chi tiết', style: AppTextStyles.bodySmall.copyWith(color: AppColors.primary, fontWeight: FontWeight.w700)),
+                            const Icon(Icons.chevron_right, size: 20, color: AppColors.primary),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 10),
-            _Line(icon: Icons.person_outline, text: delivery.recipientName ?? 'Chưa có tên người nhận'),
-            if (delivery.province != null && delivery.province!.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              _Line(icon: Icons.place_outlined, text: delivery.province!),
-            ],
-            const SizedBox(height: 4),
-            _Line(icon: Icons.schedule, text: when),
-            const SizedBox(height: 8),
-            Text(
-              '${delivery.itemCount} mặt hàng · Đơn ${delivery.orderNumber}',
-              style: AppTextStyles.caption.copyWith(color: AppColors.textMuted),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -378,10 +532,11 @@ class _Line extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 16, color: AppColors.textMuted),
-        const SizedBox(width: 6),
-        Expanded(child: Text(text, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary))),
+        const SizedBox(width: 4),
+        Flexible(child: Text(text, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary))),
       ],
     );
   }

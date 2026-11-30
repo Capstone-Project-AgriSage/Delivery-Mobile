@@ -46,7 +46,7 @@ void main() {
   testWidgets('a signed-in driver lands on the overview with the three tabs', (tester) async {
     await pumpApp(tester);
 
-    expect(find.text('Xin chào, Lê Văn Tài'), findsOneWidget);
+    expect(find.text('Xin chào tài xế Lê Văn Tài'), findsOneWidget);
     expect(find.text('Bạn có 1 chuyến cần giao.'), findsOneWidget);
     for (final tab in ['Tổng quan', 'Đơn giao', 'Tài khoản']) {
       expect(find.text(tab), findsWidgets, reason: tab);

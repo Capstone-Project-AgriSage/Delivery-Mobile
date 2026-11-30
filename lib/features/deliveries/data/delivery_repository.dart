@@ -79,6 +79,12 @@ class DeliveryRepository {
         );
       });
 
+  /// The route of an attempt, oldest point first (FLOW_2 §9a). A driver reads the routes of their own deliveries.
+  Future<List<LocationSample>> route(String id, String attemptId) => guardApi(() async {
+        final response = await _dio.get<List<dynamic>>('/api/deliveries/$id/attempts/$attemptId/locations');
+        return [for (final point in response.data ?? const []) LocationSample.fromJson(point as Map<String, dynamic>)];
+      });
+
   Future<DeliveryIncident> reportIncident(String id, CreateIncidentRequest request) => guardApi(() async {
         final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/incidents', data: request.toJson());
         return DeliveryIncident.fromJson(response.data ?? const {});
