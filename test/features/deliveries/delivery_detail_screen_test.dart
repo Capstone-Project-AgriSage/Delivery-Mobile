@@ -1,3 +1,4 @@
+import 'package:delivery_mobile/features/return_pickups/data/return_pickup_repository.dart';
 import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/widgets/status_badge.dart';
 import 'package:delivery_mobile/core/widgets/step_progress.dart';
@@ -23,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/delivery_detail_fixtures.dart';
 import '../../support/delivery_fixtures.dart';
+import '../../support/return_pickup_fakes.dart';
 import '../../support/location_fakes.dart';
 import '../../support/map_fakes.dart';
 import '../../support/session_fakes.dart';
@@ -65,6 +67,8 @@ void main() {
       ProviderScope(
         overrides: [
           deliveryRepositoryProvider.overrideWithValue(repo),
+          // The return pickups card above the list (FLOW_4 §6a) reads its own repository.
+          returnPickupRepositoryProvider.overrideWithValue(FakeReturnPickupRepository()),
           deliveryClockProvider.overrideWithValue(() => DateTime.utc(2026, 10, 8, 20, 30)),
           urlOpenerProvider.overrideWithValue((uri) async {
             opened.add(uri);
