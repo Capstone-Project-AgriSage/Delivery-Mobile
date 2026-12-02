@@ -16,6 +16,8 @@ import '../data/delivery_models.dart';
 import '../providers/delivery_detail_providers.dart';
 import '../providers/delivery_providers.dart';
 import '../providers/location_tracker.dart';
+import '../../return_pickups/providers/return_pickup_providers.dart';
+import '../../return_pickups/widgets/return_pickups_card.dart';
 
 /// The three lists of the driver, after FE_GUIDE_FLOW_2 §D1.
 enum DeliveryTab {
@@ -95,6 +97,7 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
   Future<void> _refresh() async {
     ref.invalidate(deliveryCountsProvider);
     ref.invalidate(deliveryListProvider(_query));
+    ref.invalidate(openReturnPickupsProvider);
     try {
       await ref.read(deliveryListProvider(_query).future);
     } catch (_) {
@@ -131,6 +134,8 @@ class _DeliveryListScreenState extends ConsumerState<DeliveryListScreen> {
             child: Column(
               children: [
                 const RunningTripCard(),
+                // Returned goods to collect (FLOW_4 §6a); hidden when there are none.
+                const ReturnPickupsCard(),
                 // One segmented control: the selected tab is a white key on a grey rail.
                 Container(
                   padding: const EdgeInsets.all(4),

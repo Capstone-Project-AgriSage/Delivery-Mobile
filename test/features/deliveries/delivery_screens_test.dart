@@ -1,3 +1,4 @@
+import 'package:delivery_mobile/features/return_pickups/data/return_pickup_repository.dart';
 import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
@@ -13,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../support/delivery_fixtures.dart';
+import '../../support/return_pickup_fakes.dart';
 import '../../support/session_fakes.dart';
 
 void main() {
@@ -59,6 +61,8 @@ void main() {
       ProviderScope(
         overrides: [
           deliveryRepositoryProvider.overrideWithValue(repo),
+          // The return pickups card above the list (FLOW_4 §6a) reads its own repository.
+          returnPickupRepositoryProvider.overrideWithValue(FakeReturnPickupRepository()),
           deliveryClockProvider.overrideWithValue(() => clock),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
         ],
