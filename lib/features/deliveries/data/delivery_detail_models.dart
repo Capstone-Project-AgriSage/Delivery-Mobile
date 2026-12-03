@@ -228,6 +228,23 @@ class DeliveryAttempt {
 
 /// `GET /api/deliveries/{id}`: the full delivery with its lines, lots and attempts. Every action on a delivery answers
 /// with this, so the screen swaps its state for the answer.
+/// Cash the driver hands over with the replacement of an exchange at home (the store's refund of the difference).
+class CashRefund {
+  const CashRefund({required this.refundNumber, required this.amount, required this.status});
+
+  final String refundNumber;
+  final double amount;
+
+  /// PENDING until the driver hands it over, then COMPLETED.
+  final String status;
+
+  bool get isPending => status == 'PENDING';
+
+  static CashRefund? fromJson(Object? json) => json is Map<String, dynamic>
+      ? CashRefund(refundNumber: asString(json['refundNumber']), amount: asDouble(json['amount']), status: asString(json['status']))
+      : null;
+}
+
 class Delivery {
   const Delivery({
     required this.id,
@@ -244,7 +261,11 @@ class Delivery {
     this.completedAt,
     this.note,
     this.cancelReason,
+    this.cashRefund,
   });
+
+  /// Set for the replacement of an exchange at home whose difference the store refunds in cash.
+  final CashRefund? cashRefund;
 
   final String id;
   final String deliveryNumber;
@@ -287,6 +308,7 @@ class Delivery {
       cancelReason: asStringOrNull(json['cancelReason']),
       items: _list(json['items'], DeliveryLine.fromJson),
       attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
+      cashRefund: CashRefund.fromJson(json['cashRefund']),
     );
   }
 }

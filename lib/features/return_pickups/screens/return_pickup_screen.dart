@@ -87,7 +87,7 @@ class _ReturnPickupScreenState extends ConsumerState<ReturnPickupScreen> {
     final detail = ref.watch(returnPickupDetailProvider(widget.pickupId));
     return Scaffold(
       backgroundColor: AppColors.surfaceSubtle,
-      appBar: AppBar(title: const Text('Lấy hàng trả')),
+      appBar: AppBar(title: Text(detail.valueOrNull?.summary.isExchange == true ? 'Lấy hàng đổi' : 'Lấy hàng trả')),
       body: detail.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => ErrorRetryView(error: error, onRetry: () => ref.invalidate(returnPickupDetailProvider(widget.pickupId))),

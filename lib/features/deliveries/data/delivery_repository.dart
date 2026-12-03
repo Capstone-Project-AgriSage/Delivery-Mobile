@@ -108,6 +108,19 @@ class DeliveryRepository {
         return url;
       });
 
+  /// The recipient's signature for a cash refund (exchange at home): a PNG drawn on the phone, uploaded like a proof photo.
+  Future<String> uploadSignature(List<int> pngBytes) => guardApi(() async {
+        final form = FormData.fromMap({
+          'file': MultipartFile.fromBytes(pngBytes, filename: 'signature.png', contentType: DioMediaType.parse('image/png')),
+        });
+        final response = await _dio.post<Map<String, dynamic>>('/api/files/delivery-proofs', data: form);
+        final url = asString(response.data?['url']);
+        if (url.isEmpty) {
+          throw const AppException(kind: AppErrorKind.unknown, message: 'Không tải được chữ ký lên. Vui lòng thử lại.');
+        }
+        return url;
+      });
+
   /// How many deliveries have [status]: a page of one row, read for its `totalCount`.
   Future<int> count({required String status}) async => (await list(status: status, pageSize: 1)).totalCount;
 }

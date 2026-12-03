@@ -51,6 +51,9 @@ class ReturnPickupsCard extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('${pickup.contactName} · ${pickup.itemCount} dòng hàng', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w600)),
+                          if (pickup.isExchange)
+                            Text('Đổi hàng: cửa hàng sẽ giao hàng mới sau', key: Key('pickup_exchange_${pickup.id}'),
+                                style: AppTextStyles.caption.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600)),
                           Text(pickup.fullAddress, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
                           if (pickup.scheduledAt != null)
                             Text('Hẹn ${formatVnDateTime(pickup.scheduledAt)}', style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary)),

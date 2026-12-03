@@ -103,6 +103,8 @@ class CompleteAttemptRequest {
     this.proofImageUrl,
     this.failureReasonCode,
     this.note,
+    this.cashHandedOver,
+    this.signatureImageUrl,
   });
 
   final List<DeliveredItem> items;
@@ -111,12 +113,18 @@ class CompleteAttemptRequest {
   final String? failureReasonCode;
   final String? note;
 
+  /// Only for a delivery carrying a pending cash refund (exchange at home): the cash was handed over, signed for.
+  final bool? cashHandedOver;
+  final String? signatureImageUrl;
+
   Map<String, dynamic> toJson() => {
         'items': [for (final item in items) item.toJson()],
         'receiverName': receiverName,
         'proofImageUrl': proofImageUrl,
         'failureReasonCode': failureReasonCode,
         'note': note,
+        if (cashHandedOver != null) 'cashHandedOver': cashHandedOver,
+        if (signatureImageUrl != null) 'signatureImageUrl': signatureImageUrl,
       };
 }
 
@@ -131,10 +139,21 @@ class AttemptDraft {
     this.hasPhoto = false,
     this.failureReasonCode,
     this.note = '',
+    this.cashDue = false,
+    this.cashHandedOver = false,
+    this.hasSignature = false,
   });
 
   final AttemptOutcome outcome;
   final List<CarriedLine> lines;
+
+  /// The delivery carries a pending cash refund (exchange at home): handed over with any goods, with a signature.
+  final bool cashDue;
+  final bool cashHandedOver;
+  final bool hasSignature;
+
+  /// The cash goes with this form: goods are handed over and the refund is still pending.
+  bool get handsOverCash => cashDue && outcome != AttemptOutcome.failed && items.isNotEmpty;
 
   /// Packs delivered per line (keyed by the line's id), for a partial delivery.
   final Map<String, int> packs;
@@ -178,14 +197,17 @@ class AttemptDraft {
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
     if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
     if (outcome == AttemptOutcome.partial && _blank(failureReasonCode)) return 'Chọn lý do cho phần chưa giao.';
+    if (handsOverCash && !cashHandedOver) return 'Xác nhận đã đưa tiền hoàn cho khách.';
+    if (handsOverCash && !hasSignature) return 'Lấy chữ ký người nhận tiền.';
     return null;
   }
 
   bool get isValid => problem == null;
 
   /// The request for a complete form. A failed trip needs no receiver and no photo; a delivery needs both (the photo
-  /// is uploaded first and [proofImageUrl] is the address the server gave it).
-  CompleteAttemptRequest toRequest({String? proofImageUrl}) {
+  /// is uploaded first and [proofImageUrl] is the address the server gave it). With a cash refund the signature is
+  /// uploaded too and [signatureImageUrl] is its address.
+  CompleteAttemptRequest toRequest({String? proofImageUrl, String? signatureImageUrl}) {
     if (!isValid) throw StateError('The attempt form is not complete: $problem');
     final failed = outcome == AttemptOutcome.failed;
     return CompleteAttemptRequest(
@@ -194,6 +216,8 @@ class AttemptDraft {
       proofImageUrl: failed ? null : proofImageUrl,
       failureReasonCode: _blank(failureReasonCode) ? null : failureReasonCode,
       note: note.trim().isEmpty ? null : note.trim(),
+      cashHandedOver: handsOverCash ? true : null,
+      signatureImageUrl: handsOverCash ? signatureImageUrl : null,
     );
   }
 }
