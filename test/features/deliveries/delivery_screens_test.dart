@@ -46,7 +46,7 @@ void main() {
     ];
   });
 
-  Future<GoRouter> pump(WidgetTester tester, {String start = '/', Widget? home}) async {
+  Future<GoRouter> pump(WidgetTester tester, {String start = '/', Widget? home, FakeReturnPickupRepository? pickups}) async {
     final router = GoRouter(
       initialLocation: start,
       routes: [
@@ -62,7 +62,7 @@ void main() {
         overrides: [
           deliveryRepositoryProvider.overrideWithValue(repo),
           // The return pickups card above the list (FLOW_4 §6a) reads its own repository.
-          returnPickupRepositoryProvider.overrideWithValue(FakeReturnPickupRepository()),
+          returnPickupRepositoryProvider.overrideWithValue(pickups ?? FakeReturnPickupRepository()),
           deliveryClockProvider.overrideWithValue(() => clock),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
         ],
@@ -222,6 +222,30 @@ void main() {
       ]) {
         expect(repo.callsFor(status).single['pageSize'], 1, reason: status);
       }
+    });
+
+    // The goods to collect sit on the start page too, so they are not missed on the deliveries tab.
+    testWidgets('lists the goods to collect and counts them in the greeting', (tester) async {
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()}));
+
+      expect(find.byKey(const Key('return_pickups_card')), findsOneWidget);
+      expect(find.text('Hàng trả cần lấy (1)'), findsOneWidget);
+      expect(find.text('Bạn có 2 chuyến cần giao và 1 hàng trả cần lấy.'), findsOneWidget);
+    });
+
+    testWidgets('an exchange pickup is named in the card title', (tester) async {
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()..['kind'] = 'EXCHANGE'}));
+
+      expect(find.text('Hàng trả, đổi cần lấy (1)'), findsOneWidget);
+      expect(find.byKey(const Key('pickup_exchange_p-1')), findsOneWidget);
+    });
+
+    testWidgets('only goods to collect: the greeting says so', (tester) async {
+      repo.byStatus.clear();
+      repo.everyStatus = const [];
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()}));
+
+      expect(find.text('Bạn có 1 hàng trả cần lấy.'), findsOneWidget);
     });
 
     testWidgets('says so when there is nothing to deliver, with no button to press', (tester) async {

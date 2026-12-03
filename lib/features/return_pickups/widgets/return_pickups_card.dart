@@ -34,7 +34,8 @@ class ReturnPickupsCard extends ConsumerWidget {
             children: [
               const Icon(Icons.assignment_return_outlined, size: 20, color: AppColors.statusWarning),
               const SizedBox(width: 6),
-              Text('Hàng trả cần lấy (${pickups.length})', style: AppTextStyles.labelLarge.copyWith(color: AppColors.statusWarning)),
+              Text(pickups.any((p) => p.isExchange) ? 'Hàng trả, đổi cần lấy (${pickups.length})' : 'Hàng trả cần lấy (${pickups.length})',
+                  style: AppTextStyles.labelLarge.copyWith(color: AppColors.statusWarning)),
             ],
           ),
           const SizedBox(height: 8),

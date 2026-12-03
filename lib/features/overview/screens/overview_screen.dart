@@ -12,9 +12,12 @@ import '../../../core/widgets/error_retry_view.dart';
 import '../../../router/app_router.dart';
 import '../../deliveries/providers/delivery_providers.dart';
 import '../../deliveries/screens/delivery_list_screen.dart';
+import '../../return_pickups/providers/return_pickup_providers.dart';
+import '../../return_pickups/widgets/return_pickups_card.dart';
 
 /// The driver's start page: how many trips can be started, how many wait for the store, and today's appointments.
-/// A running trip sits on top, one tap away.
+/// A running trip sits on top, one tap away, then the goods to collect for returns and exchanges, so they are not
+/// missed on the deliveries tab.
 class OverviewScreen extends ConsumerWidget {
   const OverviewScreen({super.key});
 
@@ -32,6 +35,7 @@ class OverviewScreen extends ConsumerWidget {
 
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(deliveryCountsProvider);
+    ref.invalidate(openReturnPickupsProvider);
     try {
       await ref.read(deliveryCountsProvider.future);
     } catch (_) {
@@ -43,6 +47,7 @@ class OverviewScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final name = ref.watch(sessionUserProvider)?.fullName ?? '';
     final counts = ref.watch(deliveryCountsProvider);
+    final toCollect = ref.watch(openReturnPickupsProvider).valueOrNull?.length ?? 0;
     final now = ref.watch(deliveryClockProvider)();
     void openTab(DeliveryTab tab) => context.go('${AppRoutes.deliveries}?tab=${tab.name}');
 
@@ -70,6 +75,7 @@ class OverviewScreen extends ConsumerWidget {
                 date: todayLabel(now),
                 name: name,
                 toDeliver: data.outForDelivery,
+                toCollect: toCollect,
                 onOpen: () => openTab(DeliveryTab.pending),
               ),
               Padding(
@@ -78,6 +84,7 @@ class OverviewScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const RunningTripCard(),
+                    const ReturnPickupsCard(),
                     IntrinsicHeight(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -121,11 +128,23 @@ class OverviewScreen extends ConsumerWidget {
 
 /// The green top of the page: the date, the greeting, and the trips the driver can start now.
 class _Hero extends StatelessWidget {
-  const _Hero({required this.date, required this.name, required this.toDeliver, required this.onOpen});
+  const _Hero({required this.date, required this.name, required this.toDeliver, required this.onOpen, this.toCollect = 0});
 
   final String date;
   final String name;
   final int toDeliver;
+
+  /// Return and exchange pickups assigned to the driver and not collected yet.
+  final int toCollect;
+
+  /// `Bạn có 2 chuyến cần giao và 1 hàng trả cần lấy.`
+  static String summary(int toDeliver, int toCollect) {
+    final parts = [
+      if (toDeliver > 0) '$toDeliver chuyến cần giao',
+      if (toCollect > 0) '$toCollect hàng trả cần lấy',
+    ];
+    return parts.isEmpty ? 'Hiện chưa có chuyến nào cần giao.' : 'Bạn có ${parts.join(' và ')}.';
+  }
   final VoidCallback onOpen;
 
   @override
@@ -152,7 +171,8 @@ class _Hero extends StatelessWidget {
           Text(OverviewScreen.greeting(name), style: AppTextStyles.h3.copyWith(color: Colors.white)),
           const SizedBox(height: 4),
           Text(
-            toDeliver > 0 ? 'Bạn có $toDeliver chuyến cần giao.' : 'Hiện chưa có chuyến nào cần giao.',
+            summary(toDeliver, toCollect),
+            key: const Key('overview-summary'),
             style: AppTextStyles.bodyMedium.copyWith(color: Colors.white.withValues(alpha: 0.9)),
           ),
           const SizedBox(height: 16),
