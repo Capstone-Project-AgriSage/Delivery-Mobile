@@ -34,9 +34,11 @@ class ReturnPickupListItem {
     required this.scheduledAt,
     required this.itemCount,
     required this.assignedToName,
+    this.isExchange = false,
   });
 
   factory ReturnPickupListItem.fromJson(Map<String, dynamic> json) => ReturnPickupListItem(
+        isExchange: asString(json['kind']) == 'EXCHANGE',
         id: asString(json['id']),
         salesReturnId: asString(json['salesReturnId']),
         returnNumber: asString(json['returnNumber']),
@@ -69,6 +71,12 @@ class ReturnPickupListItem {
   final DateTime? scheduledAt;
   final int itemCount;
   final String assignedToName;
+
+  /// The goods are those of an exchange at home (the store then delivers the replacement), not a plain return.
+  final bool isExchange;
+
+  /// "Đổi hàng" or "Trả hàng", as the driver reads it on the list and the detail.
+  String get kindLabel => isExchange ? 'Đổi hàng' : 'Trả hàng';
 
   String get fullAddress => [addressLine, ward, district, province].whereType<String>().where((part) => part.trim().isNotEmpty).join(', ');
 }

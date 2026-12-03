@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/network/app_exception.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/action_button.dart';
 import '../../../core/widgets/section_card.dart';
 import '../data/delivery_attempt_logic.dart';
@@ -15,6 +16,7 @@ import '../data/delivery_repository.dart';
 import '../data/proof_photo.dart';
 import '../providers/delivery_detail_providers.dart';
 import '../widgets/proof_photo_field.dart';
+import '../widgets/signature_pad.dart';
 
 /// Ends the running attempt: everything delivered, part of it, or nothing. A delivery needs the receiver's name and a
 /// photo; a partial one also says why the rest stayed; a failed one needs only the reason (and moves no stock).
@@ -43,16 +45,25 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Exchange at home: the cash refund handed over with the goods, signed for by the recipient.
+  final _signature = SignatureController();
+  bool _cashGiven = false;
+
   bool get _needsPhoto => widget.outcome != AttemptOutcome.failed;
 
   @override
   void initState() {
     super.initState();
+    _signature.addListener(_onSigned);
     if (_needsPhoto) WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
   }
 
+  void _onSigned() => setState(() {});
+
   @override
   void dispose() {
+    _signature.removeListener(_onSigned);
+    _signature.dispose();
     _receiver.dispose();
     _note.dispose();
     super.dispose();
@@ -81,7 +92,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     }
   }
 
-  AttemptDraft _draft(List<CarriedLine> lines) => AttemptDraft(
+  AttemptDraft _draft(Delivery delivery, List<CarriedLine> lines) => AttemptDraft(
         outcome: widget.outcome,
         lines: lines,
         packs: _packs,
@@ -89,6 +100,9 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         hasPhoto: _photo != null,
         failureReasonCode: _reason,
         note: _note.text,
+        cashDue: delivery.cashRefund?.isPending ?? false,
+        cashHandedOver: _cashGiven,
+        hasSignature: !_signature.isEmpty,
       );
 
   String _doneMessage(String status) => switch (status) {
@@ -99,7 +113,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
   Future<void> _submit(Delivery delivery, List<CarriedLine> lines) async {
     final attempt = delivery.activeAttempt;
-    final draft = _draft(lines);
+    final draft = _draft(delivery, lines);
     if (attempt == null || !draft.isValid) return;
 
     setState(() {
@@ -117,7 +131,16 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         }
         proofUrl = _uploadedUrl;
       }
-      final updated = await controller.completeAttempt(attempt.id, draft.toRequest(proofImageUrl: proofUrl));
+      String? signatureUrl;
+      if (draft.handsOverCash) {
+        final png = await ref.read(signaturePngProvider)(_signature);
+        if (png == null) throw const AppException(kind: AppErrorKind.unknown, message: 'Lấy chữ ký người nhận tiền.');
+        signatureUrl = await ref.read(deliveryRepositoryProvider).uploadSignature(png);
+      }
+      final updated = await controller.completeAttempt(
+        attempt.id,
+        draft.toRequest(proofImageUrl: proofUrl, signatureImageUrl: signatureUrl),
+      );
       if (!mounted) return;
       _say(_doneMessage(updated.status));
       context.pop();
@@ -223,6 +246,39 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          if (delivery.cashRefund case final cash? when cash.isPending) ...[
+            SectionCard(
+              step: ++step,
+              title: 'Tiền hoàn cho khách',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Đưa khách ${formatVnd(cash.amount)} tiền mặt (hoàn tiền đổi hàng, ${cash.refundNumber}).',
+                    key: const Key('cash_refund_amount'),
+                    style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  // A ListTile paints on the nearest Material: give it its own above the card's coloured box.
+                  Material(
+                    type: MaterialType.transparency,
+                    child: CheckboxListTile(
+                      key: const Key('cash_handed_over'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _cashGiven,
+                      onChanged: _busy ? null : (value) => setState(() => _cashGiven = value ?? false),
+                      title: const Text('Đã đưa đủ tiền cho người nhận'),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Chữ ký người nhận *', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                  const SizedBox(height: 6),
+                  SignaturePad(controller: _signature, enabled: !_busy),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
         ],
         if (widget.outcome != AttemptOutcome.full) ...[
           SectionCard(
@@ -277,7 +333,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
   Widget _submitBar(Delivery delivery) {
     final lines = carriedLines(delivery);
-    final draft = _draft(lines);
+    final draft = _draft(delivery, lines);
     final failed = widget.outcome == AttemptOutcome.failed;
 
     return Container(
