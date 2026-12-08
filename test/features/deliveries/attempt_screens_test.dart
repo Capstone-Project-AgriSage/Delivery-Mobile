@@ -80,6 +80,7 @@ void main() {
       AttemptOutcome.full => 'Giao hết',
       AttemptOutcome.partial => 'Một phần',
       AttemptOutcome.failed => 'Không giao được',
+      AttemptOutcome.refused => 'Không đổi hàng',
     };
     await tester.tap(find.text(button));
     await tester.pumpAndSettle();

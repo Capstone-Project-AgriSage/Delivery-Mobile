@@ -71,7 +71,11 @@ int _atLeastOne(int value) => value < 1 ? 1 : value;
 enum AttemptOutcome {
   full('Giao thành công toàn bộ'),
   partial('Giao một phần'),
-  failed('Không giao được');
+  failed('Không giao được'),
+
+  /// Only on the delivery of a one-trip exchange: the staff member on the video call did not accept the old goods, so
+  /// nothing is exchanged and the new goods go back to the store (EXCHANGE_REFUSED).
+  refused('Không đổi hàng');
 
   const AttemptOutcome(this.title);
 
@@ -105,9 +109,13 @@ class CompleteAttemptRequest {
     this.note,
     this.cashHandedOver,
     this.signatureImageUrl,
+    this.exchangeDecidedBy,
   });
 
   final List<DeliveredItem> items;
+
+  /// One-trip exchange: the store owner or sales staff member who checked the old goods on the video call.
+  final String? exchangeDecidedBy;
   final String? receiverName;
   final String? proofImageUrl;
   final String? failureReasonCode;
@@ -125,8 +133,12 @@ class CompleteAttemptRequest {
         'note': note,
         if (cashHandedOver != null) 'cashHandedOver': cashHandedOver,
         if (signatureImageUrl != null) 'signatureImageUrl': signatureImageUrl,
+        if (exchangeDecidedBy != null) 'exchangeDecidedBy': exchangeDecidedBy,
       };
 }
+
+/// The reason code of a refused one-trip exchange.
+const exchangeRefusedReason = 'EXCHANGE_REFUSED';
 
 /// What the driver has filled in so far. It knows what is still missing ([problem]) and, once complete, how to become the
 /// request. Nothing is sent for a form that has a problem.
@@ -142,7 +154,16 @@ class AttemptDraft {
     this.cashDue = false,
     this.cashHandedOver = false,
     this.hasSignature = false,
+    this.isExchange = false,
+    this.deciderId,
   });
+
+  /// The delivery of a one-trip exchange at home: all the new goods or none, and the staff member who checked the old
+  /// goods on the video call is named for both outcomes.
+  final bool isExchange;
+  final String? deciderId;
+
+  bool get _needsDecider => isExchange && (outcome == AttemptOutcome.full || outcome == AttemptOutcome.refused);
 
   final AttemptOutcome outcome;
   final List<CarriedLine> lines;
@@ -153,7 +174,8 @@ class AttemptDraft {
   final bool hasSignature;
 
   /// The cash goes with this form: goods are handed over and the refund is still pending.
-  bool get handsOverCash => cashDue && outcome != AttemptOutcome.failed && items.isNotEmpty;
+  bool get handsOverCash =>
+      cashDue && outcome != AttemptOutcome.failed && outcome != AttemptOutcome.refused && items.isNotEmpty;
 
   /// Packs delivered per line (keyed by the line's id), for a partial delivery.
   final Map<String, int> packs;
@@ -166,6 +188,7 @@ class AttemptDraft {
   List<DeliveredItem> get items {
     switch (outcome) {
       case AttemptOutcome.failed:
+      case AttemptOutcome.refused:
         return const [];
       case AttemptOutcome.full:
         return [
@@ -188,6 +211,14 @@ class AttemptDraft {
 
   /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
   String? get problem {
+    if (outcome == AttemptOutcome.refused) {
+      if (!isExchange) return 'Chỉ dùng khi giao hàng đổi tại nhà.';
+      if (_blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';
+      if (note.trim().isEmpty) return 'Ghi lý do không nhận hàng cũ.';
+      if (!hasPhoto) return 'Chụp ảnh hàng cũ.';
+      return null;
+    }
+    if (isExchange && outcome == AttemptOutcome.partial) return 'Đổi hàng phải giao đủ hoặc không đổi.';
     if (outcome == AttemptOutcome.failed) {
       return _blank(failureReasonCode) ? 'Chọn lý do không giao được.' : null;
     }
@@ -196,6 +227,7 @@ class AttemptDraft {
     }
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
     if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
+    if (_needsDecider && _blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';
     if (outcome == AttemptOutcome.partial && _blank(failureReasonCode)) return 'Chọn lý do cho phần chưa giao.';
     if (handsOverCash && !cashHandedOver) return 'Xác nhận đã đưa tiền hoàn cho khách.';
     if (handsOverCash && !hasSignature) return 'Lấy chữ ký người nhận tiền.';
@@ -210,14 +242,17 @@ class AttemptDraft {
   CompleteAttemptRequest toRequest({String? proofImageUrl, String? signatureImageUrl}) {
     if (!isValid) throw StateError('The attempt form is not complete: $problem');
     final failed = outcome == AttemptOutcome.failed;
+    final refused = outcome == AttemptOutcome.refused;
     return CompleteAttemptRequest(
       items: items,
-      receiverName: failed ? null : receiverName.trim(),
+      receiverName: failed || refused ? null : receiverName.trim(),
+      // A refused exchange keeps the photo: it shows the old goods that were not accepted.
       proofImageUrl: failed ? null : proofImageUrl,
-      failureReasonCode: _blank(failureReasonCode) ? null : failureReasonCode,
+      failureReasonCode: refused ? exchangeRefusedReason : (_blank(failureReasonCode) ? null : failureReasonCode),
       note: note.trim().isEmpty ? null : note.trim(),
       cashHandedOver: handsOverCash ? true : null,
       signatureImageUrl: handsOverCash ? signatureImageUrl : null,
+      exchangeDecidedBy: _needsDecider ? deciderId : null,
     );
   }
 }

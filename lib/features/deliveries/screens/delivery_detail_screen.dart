@@ -7,6 +7,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/labels/status_label.dart';
 import '../../../core/network/app_exception.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/utils/vn_time.dart';
 import '../../../core/widgets/action_button.dart';
 import '../../../core/widgets/error_retry_view.dart';
@@ -119,6 +120,10 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               ),
               const SizedBox(height: 12),
               _Items(delivery: data.delivery),
+              if (data.delivery.exchange case final exchange?) ...[
+                const SizedBox(height: 12),
+                _ExchangeCard(exchange: exchange),
+              ],
               if (data.delivery.attempts.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 _Attempts(attempts: data.delivery.attempts),
@@ -177,8 +182,9 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
             SizedBox(
               width: double.infinity,
               child: ActionButton(
-                label: 'Giao hết',
-                icon: Icons.check_circle_outline,
+                key: const Key('finish-full'),
+                label: delivery.exchange == null ? 'Giao hết' : 'Đã đổi hàng',
+                icon: delivery.exchange == null ? Icons.check_circle_outline : Icons.swap_horiz,
                 onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
               ),
             ),
@@ -187,11 +193,14 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               children: [
                 Expanded(
                   child: ActionButton(
-                    label: 'Một phần',
+                    key: const Key('finish-second'),
+                    label: delivery.exchange == null ? 'Một phần' : 'Không đổi hàng',
                     filled: false,
                     tone: ActionTone.neutral,
                     height: 50,
-                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.partial)),
+                    // An exchange goes all at once or not at all: its second choice is "not exchanged", never a part.
+                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(
+                        delivery.id, delivery.exchange == null ? AttemptOutcome.partial : AttemptOutcome.refused)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -416,6 +425,53 @@ class _Items extends StatelessWidget {
   }
 }
 
+/// One-trip exchange at home: the old goods to take back and how the check works, so the driver knows before knocking.
+class _ExchangeCard extends StatelessWidget {
+  const _ExchangeCard({required this.exchange});
+
+  final DeliveryExchange exchange;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Card(
+      title: 'Đổi hàng — hàng cũ cần nhận lại',
+      icon: Icons.swap_horiz,
+      count: exchange.oldItems.length,
+      child: Column(
+        key: const Key('exchange-card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final item in exchange.oldItems)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(child: Text(item.productName, style: AppTextStyles.bodyMedium)),
+                  const SizedBox(width: 8),
+                  Text('${item.quantity} ${item.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            'Gọi video cho chủ cửa hàng hoặc nhân viên bán hàng để kiểm tra hàng cũ. Đạt hết thì giao hàng mới và nhận hàng cũ; '
+            'có món không đạt thì không đổi và mang hàng mới về.',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+          ),
+          if (exchange.cashAtDoor > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Khi đổi xong: đưa khách ${formatVnd(exchange.cashAtDoor)} tiền mặt và lấy chữ ký.',
+              key: const Key('exchange-cash'),
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusWarning, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ItemRow extends StatelessWidget {
   const _ItemRow({required this.line});
 
@@ -505,7 +561,7 @@ class _AttemptRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              textLabelOf(failureReasonLabels, attempt.failureReasonCode),
+              textLabelOf(attemptReasonLabels, attempt.failureReasonCode),
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusError),
             ),
           ),

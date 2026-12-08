@@ -245,6 +245,67 @@ class CashRefund {
       : null;
 }
 
+/// One old item the driver takes back on a one-trip exchange at home, in the packs the Farmer bought.
+class ExchangeOldItem {
+  const ExchangeOldItem({required this.productName, required this.packagingName, required this.quantity});
+
+  final String productName;
+  final String packagingName;
+  final int quantity;
+
+  factory ExchangeOldItem.fromJson(Map<String, dynamic> json) => ExchangeOldItem(
+        productName: asString(json['productName']),
+        packagingName: asString(json['packagingName']),
+        quantity: asDouble(json['quantity']).round(),
+      );
+}
+
+/// A store owner or sales staff member who can check the old goods on the video call.
+class ExchangeDecider {
+  const ExchangeDecider({required this.userId, required this.fullName, required this.role});
+
+  final String userId;
+  final String fullName;
+
+  /// STORE_OWNER or SALES_STAFF.
+  final String role;
+
+  String get roleLabel => role == 'STORE_OWNER' ? 'Chủ cửa hàng' : 'Nhân viên bán hàng';
+
+  factory ExchangeDecider.fromJson(Map<String, dynamic> json) =>
+      ExchangeDecider(userId: asString(json['userId']), fullName: asString(json['fullName']), role: asString(json['role']));
+}
+
+/// The delivery of a one-trip exchange at home (EXCHANGES.md, 2026-12-07): the driver brings the new goods and takes the
+/// old ones in the same visit, after a store staff member checked the old goods on a video call. All or nothing.
+class DeliveryExchange {
+  const DeliveryExchange({
+    required this.exchangeId,
+    required this.returnNumber,
+    required this.oldItems,
+    required this.cashAtDoor,
+    required this.deciders,
+  });
+
+  final String exchangeId;
+  final String returnNumber;
+  final List<ExchangeOldItem> oldItems;
+
+  /// Cash the driver hands the customer when the exchange is done (0 when none).
+  final double cashAtDoor;
+  final List<ExchangeDecider> deciders;
+
+  static DeliveryExchange? fromJson(Object? json) => json is Map<String, dynamic>
+      ? DeliveryExchange(
+          exchangeId: asString(json['exchangeId']),
+          returnNumber: asString(json['returnNumber']),
+          oldItems: _list(json['oldItems'], ExchangeOldItem.fromJson),
+          cashAtDoor: asDouble(json['cashAtDoor']),
+          deciders: _list(json['deciders'], ExchangeDecider.fromJson),
+        )
+      : null;
+}
+
 class Delivery {
   const Delivery({
     required this.id,
@@ -262,7 +323,11 @@ class Delivery {
     this.note,
     this.cancelReason,
     this.cashRefund,
+    this.exchange,
   });
+
+  /// Set for the replacement of a one-trip exchange at home; null for any other delivery.
+  final DeliveryExchange? exchange;
 
   /// Set for the replacement of an exchange at home whose difference the store refunds in cash.
   final CashRefund? cashRefund;
@@ -309,6 +374,7 @@ class Delivery {
       items: _list(json['items'], DeliveryLine.fromJson),
       attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
       cashRefund: CashRefund.fromJson(json['cashRefund']),
+      exchange: DeliveryExchange.fromJson(json['exchange']),
     );
   }
 }
