@@ -40,6 +40,13 @@ const failureReasonLabels = <String, String>{
   'OTHER': 'Lý do khác',
 };
 
+/// Every reason an attempt can end with, for showing past attempts: the driver's choices plus the refused exchange
+/// (set by the "Không đổi hàng" form, never picked from the list).
+const attemptReasonLabels = <String, String>{
+  ...failureReasonLabels,
+  'EXCHANGE_REFUSED': 'Không đổi hàng (hàng cũ không đạt)',
+};
+
 /// How the store settled an incident.
 const resolutionLabels = <String, String>{
   'RETRY_DELIVERY': 'Giao lại',

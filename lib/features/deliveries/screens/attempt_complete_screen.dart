@@ -49,6 +49,11 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   final _signature = SignatureController();
   bool _cashGiven = false;
 
+  /// One-trip exchange: who checked the old goods on the video call.
+  String? _deciderId;
+
+  bool get _refused => widget.outcome == AttemptOutcome.refused;
+
   bool get _needsPhoto => widget.outcome != AttemptOutcome.failed;
 
   @override
@@ -100,12 +105,31 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         hasPhoto: _photo != null,
         failureReasonCode: _reason,
         note: _note.text,
-        cashDue: delivery.cashRefund?.isPending ?? false,
+        cashDue: _cashDue(delivery) != null,
         cashHandedOver: _cashGiven,
         hasSignature: !_signature.isEmpty,
+        isExchange: delivery.exchange != null,
+        deciderId: _deciderId,
       );
 
-  String _doneMessage(String status) => switch (status) {
+  /// The cash the driver hands over with the goods and the words for it: the store's refund of an exchange at home.
+  static ({double amount, String text})? _cashDue(Delivery delivery) {
+    if (delivery.exchange case final exchange? when exchange.cashAtDoor > 0) {
+      return (amount: exchange.cashAtDoor, text: 'hoàn tiền đổi hàng, ${exchange.returnNumber}');
+    }
+    if (delivery.cashRefund case final cash? when cash.isPending) {
+      return (amount: cash.amount, text: 'hoàn tiền đổi hàng, ${cash.refundNumber}');
+    }
+    return null;
+  }
+
+  String _title(Delivery? delivery) => delivery?.exchange != null && widget.outcome == AttemptOutcome.full
+      ? 'Đã đổi hàng'
+      : widget.outcome.title;
+
+  String _doneMessage(Delivery delivery, String status) => switch (status) {
+        _ when _refused => 'Đã ghi nhận không đổi hàng. Mang hàng mới về cửa hàng.',
+        DeliveryStatus.delivered when delivery.exchange != null => 'Đã đổi hàng xong.',
         DeliveryStatus.delivered => 'Đã giao xong phiếu.',
         DeliveryStatus.partiallyDelivered => 'Đã ghi nhận giao một phần. Cửa hàng sẽ xuất phát lại phần còn lại.',
         _ => 'Đã ghi nhận không giao được. Phiếu chờ cửa hàng xuất phát lại.',
@@ -142,7 +166,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         draft.toRequest(proofImageUrl: proofUrl, signatureImageUrl: signatureUrl),
       );
       if (!mounted) return;
-      _say(_doneMessage(updated.status));
+      _say(_doneMessage(delivery, updated.status));
       context.pop();
     } on AppException catch (error) {
       if (!mounted) return;
@@ -164,7 +188,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.surfaceSubtle,
-      appBar: AppBar(title: Text(widget.outcome.title)),
+      appBar: AppBar(title: Text(_title(delivery))),
       body: delivery == null
           ? const Center(child: CircularProgressIndicator())
           : delivery.activeAttempt == null
@@ -178,7 +202,11 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     final lines = carriedLines(delivery);
     final failed = widget.outcome == AttemptOutcome.failed;
     final partial = widget.outcome == AttemptOutcome.partial;
+    final exchange = delivery.exchange;
+    final cash = _cashDue(delivery);
     var step = 0;
+
+    if (_refused) return _refusedForm(delivery, exchange);
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -246,7 +274,27 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (delivery.cashRefund case final cash? when cash.isPending) ...[
+          if (exchange != null && widget.outcome == AttemptOutcome.full) ...[
+            SectionCard(
+              step: ++step,
+              title: 'Hàng cũ đã nhận',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _OldItems(exchange: exchange),
+                  const SizedBox(height: 12),
+                  _DeciderPicker(
+                    deciders: exchange.deciders,
+                    selected: _deciderId,
+                    enabled: !_busy,
+                    onSelected: (id) => setState(() => _deciderId = id),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (cash != null) ...[
             SectionCard(
               step: ++step,
               title: 'Tiền hoàn cho khách',
@@ -254,7 +302,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Đưa khách ${formatVnd(cash.amount)} tiền mặt (hoàn tiền đổi hàng, ${cash.refundNumber}).',
+                    'Đưa khách ${formatVnd(cash.amount)} tiền mặt (${cash.text}).',
                     key: const Key('cash_refund_amount'),
                     style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700),
                   ),
@@ -331,6 +379,92 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     );
   }
 
+  /// "Not exchanged": the staff member on the call did not accept the old goods. Nothing is handed over; who decided,
+  /// why, and a photo of the old goods are recorded, and the new goods go back to the store.
+  Widget _refusedForm(Delivery delivery, DeliveryExchange? exchange) {
+    var step = 0;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _TripBanner(delivery: delivery),
+        const SizedBox(height: 12),
+        if (exchange != null) ...[
+          SectionCard(
+            step: ++step,
+            title: 'Hàng cũ đã kiểm tra',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _OldItems(exchange: exchange),
+                const SizedBox(height: 12),
+                _DeciderPicker(
+                  deciders: exchange.deciders,
+                  selected: _deciderId,
+                  enabled: !_busy,
+                  onSelected: (id) => setState(() => _deciderId = id),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        SectionCard(
+          step: ++step,
+          title: 'Lý do và ảnh hàng cũ',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const Key('refused-note'),
+                controller: _note,
+                onChanged: (_) => setState(() {}),
+                minLines: 2,
+                maxLines: 4,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Lý do không đổi hàng *',
+                  hintText: 'VD: Bao đã mở, hàng bị ẩm...',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ProofPhotoField(
+                label: 'Ảnh hàng cũ',
+                required: true,
+                photo: _photo,
+                enabled: !_busy,
+                onTake: _takePhoto,
+                onRemove: () => setState(() {
+                  _photo = null;
+                  _uploadedUrl = null;
+                }),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.info_outline, size: 18, color: AppColors.statusWarning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Không giao hàng mới, không nhận hàng cũ. Mang hàng mới về cửa hàng; phiếu giao và yêu cầu đổi hàng sẽ bị hủy.',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
   Widget _submitBar(Delivery delivery) {
     final lines = carriedLines(delivery);
     final draft = _draft(delivery, lines);
@@ -373,9 +507,15 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ActionButton(
-                  label: failed ? 'Ghi nhận không giao được' : 'Xác nhận đã giao',
-                  icon: failed ? Icons.event_repeat : Icons.check_circle_outline,
-                  tone: failed ? ActionTone.danger : ActionTone.primary,
+                  label: _refused
+                      ? 'Ghi nhận không đổi hàng'
+                      : failed
+                          ? 'Ghi nhận không giao được'
+                          : delivery.exchange != null
+                              ? 'Xác nhận đã đổi hàng'
+                              : 'Xác nhận đã giao',
+                  icon: failed || _refused ? Icons.event_repeat : Icons.check_circle_outline,
+                  tone: failed || _refused ? ActionTone.danger : ActionTone.primary,
                   busy: _busy,
                   onPressed: draft.isValid ? () => _submit(delivery, lines) : null,
                 ),
@@ -384,6 +524,85 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The old goods of a one-trip exchange, in the packs the Farmer bought.
+class _OldItems extends StatelessWidget {
+  const _OldItems({required this.exchange});
+
+  final DeliveryExchange exchange;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (final item in exchange.oldItems)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              children: [
+                const Icon(Icons.assignment_return_outlined, size: 20, color: AppColors.textSecondary),
+                const SizedBox(width: 10),
+                Expanded(child: Text(item.productName, style: AppTextStyles.bodyMedium)),
+                const SizedBox(width: 8),
+                Text('${item.quantity} ${item.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The store owner or sales staff member who checked the old goods on the video call: the record of the decision.
+class _DeciderPicker extends StatelessWidget {
+  const _DeciderPicker({required this.deciders, required this.selected, required this.enabled, required this.onSelected});
+
+  final List<ExchangeDecider> deciders;
+  final String? selected;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Người kiểm tra qua video *', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+        const SizedBox(height: 6),
+        if (deciders.isEmpty)
+          Text('Cửa hàng chưa có chủ cửa hàng hoặc nhân viên bán hàng nào. Gọi cửa hàng để được hỗ trợ.',
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusError))
+        else
+          // A ListTile paints on the nearest Material: give it its own above the card's coloured box.
+          Material(
+            type: MaterialType.transparency,
+            child: RadioGroup<String>(
+              groupValue: selected,
+              onChanged: (value) {
+                if (enabled && value != null) onSelected(value);
+              },
+              child: Column(
+                children: [
+                  for (final d in deciders)
+                    RadioListTile<String>(
+                      key: ValueKey('decider-${d.userId}'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      enabled: enabled,
+                      value: d.userId,
+                      title: Text(d.fullName),
+                      subtitle: Text(d.roleLabel),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
