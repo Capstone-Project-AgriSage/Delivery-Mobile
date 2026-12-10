@@ -67,6 +67,16 @@ List<CarriedLine> carriedLines(Delivery delivery) {
 
 int _atLeastOne(int value) => value < 1 ? 1 : value;
 
+/// Whole packs the running attempt carries over all its lines.
+int carriedPacks(List<CarriedLine> lines) => lines.fold(0, (sum, line) => sum + line.maxPacks);
+
+/// A part can only be delivered when the trip carries more than one pack: with one pack (or none) the driver either
+/// hands it over or does not.
+bool canDeliverPart(List<CarriedLine> lines) => carriedPacks(lines) > 1;
+
+/// What [AttemptDraft.problem] says when a "partial" delivery hands over everything the trip carries.
+const deliveredEverythingProblem = 'Đã giao đủ thì chọn Giao hết.';
+
 /// What the driver reports at the end of an attempt.
 enum AttemptOutcome {
   full('Giao thành công toàn bộ'),
@@ -238,6 +248,11 @@ class AttemptDraft {
     return entered > line.maxPacks ? line.maxPacks : entered;
   }
 
+  /// A partial delivery whose counts add up to everything the trip carries: that is a full delivery (the server records
+  /// it as one), so the form asks for [AttemptOutcome.full] instead.
+  bool get deliversEverything =>
+      outcome == AttemptOutcome.partial && lines.isNotEmpty && lines.every((line) => _clampPacks(line) >= line.maxPacks);
+
   /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
   String? get problem {
     if (outcome == AttemptOutcome.refused) {
@@ -254,6 +269,8 @@ class AttemptDraft {
     if (items.isEmpty) {
       return outcome == AttemptOutcome.partial ? 'Nhập số lượng đã giao.' : 'Lần giao này không mang hàng nào.';
     }
+    // A part means something stays behind: at least one pack is not delivered on this trip.
+    if (deliversEverything) return deliveredEverythingProblem;
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
     if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
     if (_needsDecider && _blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';

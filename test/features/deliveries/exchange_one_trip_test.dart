@@ -22,7 +22,7 @@ import '../../support/delivery_fixtures.dart';
 import '../../support/map_fakes.dart';
 import '../../support/photo_fakes.dart';
 import '../../support/session_fakes.dart';
-import 'delivery_attempt_logic_test.dart' show runningDelivery;
+import 'delivery_attempt_logic_test.dart' show runningDelivery, runningDeliveryCarrying;
 
 // One-trip exchange at home (EXCHANGES.md, 2026-12-07): the delivery of the replacement is the exchange. The driver
 // names the staff member who checked the old goods on the video call; the new goods go all at once or not at all.
@@ -183,6 +183,14 @@ void main() {
       expect(find.text('Không đổi hàng'), findsOneWidget);
       expect(find.text('Một phần'), findsNothing);
       expect(find.text('Không giao được'), findsOneWidget);
+    });
+
+    testWidgets('an exchange of a single pack still offers "not exchanged"', (tester) async {
+      await pump(tester, _withExchange(runningDeliveryCarrying({'a-npk': 50}), _exchange()));
+      expect(find.text('Đã đổi hàng'), findsOneWidget);
+      expect(find.byKey(const Key('finish-second')), findsOneWidget);
+      expect(find.text('Không đổi hàng'), findsOneWidget);
+      expect(find.text('Một phần'), findsNothing);
     });
 
     testWidgets('"not exchanged" records who decided, why and a photo of the old goods', (tester) async {
