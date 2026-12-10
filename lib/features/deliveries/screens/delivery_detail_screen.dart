@@ -118,6 +118,10 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
                 onCall: () => _open(telUri(data.delivery.address.recipientPhone), failure: 'Không mở được ứng dụng gọi điện.'),
                 onMap: () => _open(mapsUri(data.delivery.address), failure: 'Không mở được bản đồ.'),
               ),
+              if (data.delivery.payment case final payment? when payment.isCod) ...[
+                const SizedBox(height: 12),
+                _CodCard(payment: payment),
+              ],
               const SizedBox(height: 12),
               _Items(delivery: data.delivery),
               if (data.delivery.exchange case final exchange?) ...[
@@ -419,6 +423,78 @@ class _Items extends StatelessWidget {
             if (i > 0) const Divider(height: 20),
             _ItemRow(line: delivery.items[i]),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// COD order: how much cash to collect at the door, and what is already collected and handed in.
+class _CodCard extends StatelessWidget {
+  const _CodCard({required this.payment});
+
+  final DeliveryPayment payment;
+
+  @override
+  Widget build(BuildContext context) {
+    final due = payment.amountToCollect;
+    Widget row(String label, double value, {Key? key, bool strong = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(child: Text(label, style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary))),
+              Text(formatVnd(value),
+                  key: key, style: AppTextStyles.bodyMedium.copyWith(fontWeight: strong ? FontWeight.w700 : FontWeight.w500)),
+            ],
+          ),
+        );
+    return _Card(
+      title: 'Thanh toán khi nhận hàng (COD)',
+      icon: Icons.payments_outlined,
+      child: Column(
+        key: const Key('cod-card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: due > 0 ? AppColors.statusWarningSurface : AppColors.statusSuccessSurface,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(due > 0 ? 'Cần thu của khách' : 'Không cần thu thêm',
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                const SizedBox(height: 2),
+                Text(
+                  formatVnd(due),
+                  key: const Key('cod-due'),
+                  style: AppTextStyles.bodyLarge.copyWith(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: due > 0 ? AppColors.statusWarning : AppColors.statusSuccess,
+                  ),
+                ),
+                if (due > 0) ...[
+                  const SizedBox(height: 4),
+                  Text('Thu đủ tiền mặt rồi mới giao hàng.',
+                      style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          row('Tổng tiền đơn hàng', payment.orderTotal),
+          row('Đã thanh toán', payment.paidAmount),
+          row('Giá trị hàng chuyến này', payment.deliveryValue),
+          if (payment.cashCollected > 0) ...[
+            row('Đã thu chuyến này', payment.cashCollected, key: const Key('cod-collected'), strong: true),
+            row('Đã nộp về cửa hàng', payment.cashRemitted),
+          ],
+          const SizedBox(height: 2),
+          Text('Đối soát: ${payment.reconciliationLabel}', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
         ],
       ),
     );
