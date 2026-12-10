@@ -8,6 +8,7 @@ import '../../../core/network/app_exception.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/action_button.dart';
 import '../../../core/widgets/section_card.dart';
+import '../../../router/app_router.dart';
 import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
@@ -526,6 +527,14 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                       Expanded(
                         child: Text(draft.problem!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
                       ),
+                      // Everything was counted as delivered: that is a full delivery, one tap away.
+                      if (draft.deliversEverything)
+                        TextButton(
+                          key: const Key('switch-to-full'),
+                          onPressed: () =>
+                              context.pushReplacement(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+                          child: const Text('Chuyển sang Giao hết'),
+                        ),
                     ],
                   ),
                 ),

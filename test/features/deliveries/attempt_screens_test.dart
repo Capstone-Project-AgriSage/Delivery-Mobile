@@ -24,7 +24,7 @@ import '../../support/delivery_fixtures.dart';
 import '../../support/map_fakes.dart';
 import '../../support/photo_fakes.dart';
 import '../../support/session_fakes.dart';
-import 'delivery_attempt_logic_test.dart' show runningDelivery;
+import 'delivery_attempt_logic_test.dart' show runningDelivery, runningDeliveryCarrying;
 
 void main() {
   late FakeDeliveryRepository repo;
@@ -114,6 +114,23 @@ void main() {
         expect(find.text(label), findsOneWidget, reason: label);
       }
       expect(find.text('Bắt đầu chuyến giao'), findsNothing);
+    });
+
+    testWidgets('a trip carrying a single pack offers no "part": only all of it, or none', (tester) async {
+      repo.details['d-1'] = runningDeliveryCarrying({'a-npk': 50});
+      await pump(tester);
+
+      expect(find.text('Giao hết'), findsOneWidget);
+      expect(find.text('Không giao được'), findsOneWidget);
+      expect(find.byKey(const Key('finish-second')), findsNothing);
+      expect(find.text('Một phần'), findsNothing);
+    });
+
+    testWidgets('two packs, even of different lines, can still be split', (tester) async {
+      repo.details['d-1'] = runningDeliveryCarrying({'a-npk': 50, 'a-t1': 20});
+      await pump(tester);
+
+      expect(find.text('Một phần'), findsOneWidget);
     });
 
     testWidgets('each button opens its own form', (tester) async {
@@ -399,6 +416,42 @@ void main() {
       expect(request.failureReasonCode, 'WEATHER');
       expect(find.text('Đã ghi nhận giao một phần. Cửa hàng sẽ xuất phát lại phần còn lại.'), findsOneWidget);
       expect(find.text('Chờ cửa hàng bấm Xuất phát. Sau đó bạn mới bắt đầu giao được.'), findsOneWidget);
+    });
+
+    testWidgets('counting every pack is refused and offers to switch to a full delivery', (tester) async {
+      await openForm(tester, AttemptOutcome.partial);
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byKey(const ValueKey('plus-l-npk')));
+        await tester.pump();
+      }
+      for (var i = 0; i < 5; i++) {
+        await tester.tap(find.byKey(const ValueKey('plus-l-pest')));
+        await tester.pump();
+      }
+
+      expect(find.text('Đã giao đủ thì chọn Giao hết.'), findsOneWidget);
+      expect(find.byKey(const Key('switch-to-full')), findsOneWidget);
+      expect(enabled(tester, submit('Xác nhận đã giao')), isFalse, reason: 'a full delivery is not sent as a part');
+
+      // One pack fewer is a real part again: the form goes on to ask for the receiver.
+      await tester.tap(find.byKey(const ValueKey('minus-l-pest')));
+      await tester.pump();
+      expect(find.text('Đã giao đủ thì chọn Giao hết.'), findsNothing);
+      expect(find.byKey(const Key('switch-to-full')), findsNothing);
+      expect(find.text('Nhập tên người nhận.'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('plus-l-pest')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('switch-to-full')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Giao thành công toàn bộ'), findsOneWidget, reason: 'now on the full delivery form');
+      expect(find.text('LÝ DO PHẦN CHƯA GIAO *'), findsNothing);
+      expect(repo.completions, isEmpty);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Đang giao (lần 1).'), findsOneWidget, reason: 'the switch replaced the form: back goes to the slip');
     });
   });
 

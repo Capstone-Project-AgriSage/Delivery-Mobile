@@ -195,19 +195,22 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(
-                  child: ActionButton(
-                    key: const Key('finish-second'),
-                    label: delivery.exchange == null ? 'Một phần' : 'Không đổi hàng',
-                    filled: false,
-                    tone: ActionTone.neutral,
-                    height: 50,
-                    // An exchange goes all at once or not at all: its second choice is "not exchanged", never a part.
-                    onPressed: () => context.push(AppRoutes.deliveryCompletePath(
-                        delivery.id, delivery.exchange == null ? AttemptOutcome.partial : AttemptOutcome.refused)),
+                // One pack (or none) cannot be split: the driver hands it over or not, so "a part" is not offered.
+                if (delivery.exchange != null || canDeliverPart(carriedLines(delivery))) ...[
+                  Expanded(
+                    child: ActionButton(
+                      key: const Key('finish-second'),
+                      label: delivery.exchange == null ? 'Một phần' : 'Không đổi hàng',
+                      filled: false,
+                      tone: ActionTone.neutral,
+                      height: 50,
+                      // An exchange goes all at once or not at all: its second choice is "not exchanged", never a part.
+                      onPressed: () => context.push(AppRoutes.deliveryCompletePath(
+                          delivery.id, delivery.exchange == null ? AttemptOutcome.partial : AttemptOutcome.refused)),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: ActionButton(
                     label: 'Không giao được',
