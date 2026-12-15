@@ -103,6 +103,7 @@ class CompleteAttemptRequest {
     this.proofImageUrl,
     this.failureReasonCode,
     this.note,
+    this.codCashCollected = 0,
   });
 
   final List<DeliveredItem> items;
@@ -110,8 +111,12 @@ class CompleteAttemptRequest {
   final String? proofImageUrl;
   final String? failureReasonCode;
   final String? note;
+  final double codCashCollected;
+  CompleteAttemptRequest withCodCash(double cash) => CompleteAttemptRequest(items: items, receiverName: receiverName,
+    proofImageUrl: proofImageUrl, failureReasonCode: failureReasonCode, note: note, codCashCollected: cash);
 
   Map<String, dynamic> toJson() => {
+        if (codCashCollected > 0) 'codCashCollected': codCashCollected,
         'items': [for (final item in items) item.toJson()],
         'receiverName': receiverName,
         'proofImageUrl': proofImageUrl,

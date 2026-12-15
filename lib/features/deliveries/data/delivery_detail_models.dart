@@ -228,6 +228,18 @@ class DeliveryAttempt {
 
 /// `GET /api/deliveries/{id}`: the full delivery with its lines, lots and attempts. Every action on a delivery answers
 /// with this, so the screen swaps its state for the answer.
+class DeliveryPaymentInfo {
+  const DeliveryPaymentInfo({required this.settlementType, required this.orderTotal, required this.paidAmount, required this.amountToCollect});
+  final String settlementType;
+  final double orderTotal;
+  final double paidAmount;
+  final double amountToCollect;
+  bool get isCod => settlementType == 'COD';
+  factory DeliveryPaymentInfo.fromJson(Map<String, dynamic> json) => DeliveryPaymentInfo(
+    settlementType: asString(json['settlementType']), orderTotal: asDouble(json['orderTotal']),
+    paidAmount: asDouble(json['paidAmount']), amountToCollect: asDouble(json['amountToCollect']));
+}
+
 class Delivery {
   const Delivery({
     required this.id,
@@ -244,6 +256,7 @@ class Delivery {
     this.completedAt,
     this.note,
     this.cancelReason,
+    this.payment,
   });
 
   final String id;
@@ -258,6 +271,7 @@ class Delivery {
   final DateTime? completedAt;
   final String? note;
   final String? cancelReason;
+  final DeliveryPaymentInfo? payment;
   final List<DeliveryLine> items;
   final List<DeliveryAttempt> attempts;
 
@@ -285,6 +299,7 @@ class Delivery {
       completedAt: asDateTime(json['completedAt']),
       note: asStringOrNull(json['note']),
       cancelReason: asStringOrNull(json['cancelReason']),
+      payment: json['payment'] is Map<String, dynamic> ? DeliveryPaymentInfo.fromJson(json['payment'] as Map<String, dynamic>) : null,
       items: _list(json['items'], DeliveryLine.fromJson),
       attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
     );

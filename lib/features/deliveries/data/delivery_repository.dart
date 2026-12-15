@@ -48,6 +48,11 @@ class DeliveryRepository {
         return Delivery.fromJson(response.data ?? const {});
       });
 
+  Future<String> createCodPayment(String id) => guardApi(() async {
+    final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/cod-payment');
+    return asString(response.data?['checkoutUrl']);
+  });
+
   /// The incidents reported on a delivery, newest first as the server orders them.
   Future<List<DeliveryIncident>> incidents(String id) => guardApi(() async {
         final response = await _dio.get<List<dynamic>>('/api/deliveries/$id/incidents');

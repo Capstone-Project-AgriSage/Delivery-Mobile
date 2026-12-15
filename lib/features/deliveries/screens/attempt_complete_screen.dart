@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
@@ -27,6 +28,7 @@ class AttemptCompleteScreen extends ConsumerStatefulWidget {
 }
 
 class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
+  final _codCash = TextEditingController(text: '0');
   final _receiver = TextEditingController();
   final _note = TextEditingController();
   final Map<String, int> _packs = {};
@@ -51,6 +53,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
   @override
   void dispose() {
+    _codCash.dispose();
     _receiver.dispose();
     _note.dispose();
     super.dispose();
@@ -98,7 +101,9 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   Future<void> _submit(Delivery delivery, List<CarriedLine> lines) async {
     final attempt = delivery.activeAttempt;
     final draft = _draft(lines);
-    if (attempt == null || !draft.isValid) return;
+    if (_busy || attempt == null || !draft.isValid) return;
+    final cash = double.tryParse(_codCash.text) ?? -1;
+    if (cash < 0 || cash > (delivery.payment?.amountToCollect ?? 0)) { _say('Tiền mặt không hợp lệ hoặc vượt số COD cần thu.'); return; }
 
     setState(() {
       _busy = true;
@@ -115,7 +120,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         }
         proofUrl = _uploadedUrl;
       }
-      final updated = await controller.completeAttempt(attempt.id, draft.toRequest(proofImageUrl: proofUrl));
+      final updated = await controller.completeAttempt(attempt.id, draft.toRequest(proofImageUrl: proofUrl).withCodCash(widget.outcome == AttemptOutcome.failed ? 0 : cash));
       if (!mounted) return;
       _say(_doneMessage(updated.status));
       context.pop();
@@ -130,6 +135,19 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _payCod(Delivery delivery) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final url = await ref.read(deliveryRepositoryProvider).createCodPayment(delivery.id);
+      final uri = Uri.tryParse(url);
+      if (uri == null || !['http', 'https'].contains(uri.scheme) || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        if (mounted) _say('Không mở được liên kết thanh toán.');
+      }
+    } on AppException catch (e) { if (mounted) _say(e.message); }
+    finally { if (mounted) setState(() => _busy = false); }
   }
 
   @override
@@ -157,6 +175,16 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (!failed && delivery.payment?.isCod == true) ...[
+          Text('COD còn cần thu: ${delivery.payment!.amountToCollect.toStringAsFixed(0)} đ', style: AppTextStyles.bodyLarge),
+          const SizedBox(height: 8),
+          TextField(controller: _codCash, keyboardType: TextInputType.number, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'Tiền mặt thực tế đã thu'), onChanged: (_) => setState(() {})),
+          TextButton(onPressed: _busy ? null : () => _payCod(delivery), child: const Text('Khách chuyển khoản trực tiếp về cửa hàng (payOS)')),
+          TextButton(onPressed: _busy ? null : () => ref.read(deliveryDetailProvider(widget.deliveryId).notifier).reload(), child: const Text('Cập nhật kết quả thanh toán từ hệ thống')),
+          const Text('Nếu khách chuyển khoản, để tiền mặt bằng 0. Thu thiếu hoặc giao thiếu: đơn tiếp tục chờ xử lý, không ghi thành mua chịu.'),
+          const SizedBox(height: 16),
+        ],
         if (!failed) ...[
           Text(
             partial ? 'Nhập số lượng thực tế đã giao cho từng mặt hàng.' : 'Bạn xác nhận đã giao đủ số hàng mang theo:',
@@ -225,7 +253,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10)),
             child: Text(
-              'Hàng chưa bị trừ kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
+              'Hàng đã bàn giao cần giữ để giao lại hoặc kiểm nhận khi trả về kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
             ),
           ),
@@ -270,7 +298,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                   icon: _busy
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : Icon(failed ? Icons.event_repeat : Icons.check_circle_outline),
-                  label: Text(failed ? 'Ghi nhận không giao được' : 'Xác nhận đã giao'),
+                  label: Text(failed ? 'Ghi nhận không giao được' : delivery.payment?.isCod == true ? 'Xác nhận đã giao & thu tiền' : 'Xác nhận giao thành công'),
                 ),
               ),
             ],

@@ -103,6 +103,12 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               ),
               const SizedBox(height: 12),
               _Items(delivery: data.delivery),
+              if (data.delivery.payment != null) ...[
+                const SizedBox(height: 12),
+                _Notice(icon: Icons.payments_outlined, text: data.delivery.payment!.isCod
+                    ? 'COD cần thu: ${data.delivery.payment!.amountToCollect.toStringAsFixed(0)} đ · Đã thanh toán ${data.delivery.payment!.paidAmount.toStringAsFixed(0)} đ'
+                    : data.delivery.payment!.settlementType == 'CREDIT' ? 'Mua chịu · Không thu tiền khi giao hàng' : 'Thanh toán trước · Không thu tiền khi giao hàng'),
+              ],
               if (data.delivery.attempts.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 _Attempts(attempts: data.delivery.attempts),
@@ -194,7 +200,7 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
                   child: ElevatedButton(
                     onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
                     style: ElevatedButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 4)),
-                    child: const Text('Giao hết'),
+                    child: Text(delivery.payment?.isCod == true ? 'Đã giao & thu tiền' : 'Giao thành công'),
                   ),
                 ),
               ],

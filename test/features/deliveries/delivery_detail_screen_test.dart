@@ -315,7 +315,7 @@ void main() {
       await pump(tester, settle: false);
 
       expect(find.byKey(const Key('location-off')), findsOneWidget);
-      expect(find.text('Giao hết'), findsOneWidget, reason: 'delivering never depends on the position');
+      expect(find.text('Giao thành công'), findsOneWidget, reason: 'delivering never depends on the position');
       expect(gps.requests, 0, reason: 'opening the slip never asks');
 
       await tester.tap(find.text('Cho phép'));

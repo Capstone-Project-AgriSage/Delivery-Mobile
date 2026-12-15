@@ -69,7 +69,7 @@ void main() {
   Future<void> openForm(WidgetTester tester, AttemptOutcome outcome) async {
     await pump(tester);
     final button = switch (outcome) {
-      AttemptOutcome.full => 'Giao hết',
+      AttemptOutcome.full => 'Giao thành công',
       AttemptOutcome.partial => 'Một phần',
       AttemptOutcome.failed => 'Không giao được',
     };
@@ -93,7 +93,7 @@ void main() {
       await pump(tester);
 
       expect(find.text('Đang giao (lần 1).'), findsOneWidget);
-      for (final label in ['Báo sự cố', 'Không giao được', 'Một phần', 'Giao hết']) {
+      for (final label in ['Báo sự cố', 'Không giao được', 'Một phần', 'Giao thành công']) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
       expect(find.text('Bắt đầu chuyến giao'), findsNothing);
@@ -101,7 +101,7 @@ void main() {
 
     testWidgets('each button opens its own form', (tester) async {
       await pump(tester);
-      await tester.tap(find.text('Giao hết'));
+      await tester.tap(find.text('Giao thành công'));
       await tester.pumpAndSettle();
       expect(find.text('Giao thành công toàn bộ'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
@@ -133,7 +133,7 @@ void main() {
       expect(find.text('2 Bao 50kg'), findsOneWidget);
       expect(find.text('5 Thùng'), findsOneWidget);
       expect(find.text('Nhập tên người nhận.'), findsOneWidget);
-      expect(enabled(tester, submit('Xác nhận đã giao')), isFalse);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isFalse);
       expect(find.text('Lý do phần chưa giao *'), findsNothing, reason: 'a full delivery needs no reason');
     });
 
@@ -143,13 +143,13 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Tên người nhận *'), 'Nguyễn Văn An');
       await tester.pump();
       expect(find.text('Chụp ảnh bằng chứng giao hàng.'), findsOneWidget);
-      expect(enabled(tester, submit('Xác nhận đã giao')), isFalse);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isFalse);
 
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
       expect(camera.takes, 1);
       expect(find.text('Chụp ảnh bằng chứng giao hàng.'), findsNothing);
-      expect(enabled(tester, submit('Xác nhận đã giao')), isTrue);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isTrue);
     });
 
     testWidgets('uploads the photo, sends every lot, then returns to the slip showing it delivered', (tester) async {
@@ -163,7 +163,7 @@ void main() {
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(repo.uploads, hasLength(1));
@@ -186,7 +186,7 @@ void main() {
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(find.text('Kho ảnh tạm gián đoạn, vui lòng thử lại sau.'), findsOneWidget);
@@ -195,7 +195,7 @@ void main() {
       expect(find.widgetWithText(TextField, 'An'), findsOneWidget, reason: 'what was typed is kept');
 
       repo.uploadError = null;
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(repo.uploads, hasLength(2));
@@ -216,11 +216,11 @@ void main() {
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
       expect(find.text('Không có kết nối mạng.'), findsOneWidget);
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(repo.uploads, hasLength(1), reason: 'uploads are limited per minute: the same photo is not sent twice');
@@ -236,13 +236,13 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Tên người nhận *'), 'An');
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       camera.next = fakePhoto('proof-2');
       await tester.tap(find.byTooltip('Chụp lại'));
       await tester.pumpAndSettle();
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(repo.uploads.map((p) => p.path.endsWith('proof-1.jpg') || p.path.endsWith('proof-2.jpg')), [true, true]);
@@ -254,12 +254,12 @@ void main() {
       await tester.enterText(find.widgetWithText(TextField, 'Tên người nhận *'), 'An');
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
-      expect(enabled(tester, submit('Xác nhận đã giao')), isTrue);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isTrue);
 
       await tester.tap(find.byTooltip('Bỏ ảnh'));
       await tester.pumpAndSettle();
 
-      expect(enabled(tester, submit('Xác nhận đã giao')), isFalse);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isFalse);
       expect(find.text('Chụp ảnh bằng chứng giao hàng.'), findsOneWidget);
     });
 
@@ -303,7 +303,7 @@ void main() {
       await tester.tap(find.text('Chụp ảnh'));
       await tester.pumpAndSettle();
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('không còn chạy nữa'), findsOneWidget);
@@ -353,7 +353,7 @@ void main() {
 
       await tester.ensureVisible(find.text('Lý do phần chưa giao *'));
       await choose(tester, 'Lý do phần chưa giao *', 'Khách vắng nhà');
-      expect(enabled(tester, submit('Xác nhận đã giao')), isTrue);
+      expect(enabled(tester, submit('Xác nhận giao thành công')), isTrue);
     });
 
     testWidgets('sends the packs converted to base units, spread over the lots, with the reason', (tester) async {
@@ -375,7 +375,7 @@ void main() {
       await tester.ensureVisible(find.text('Lý do phần chưa giao *'));
       await choose(tester, 'Lý do phần chưa giao *', 'Thời tiết xấu');
 
-      await tester.tap(submit('Xác nhận đã giao'));
+      await tester.tap(submit('Xác nhận giao thành công'));
       await tester.pumpAndSettle();
 
       final request = repo.completions.single.request;
@@ -392,7 +392,7 @@ void main() {
 
       expect(find.text('Tên người nhận *'), findsNothing);
       expect(find.text('Chụp ảnh'), findsNothing);
-      expect(find.textContaining('Hàng chưa bị trừ kho'), findsOneWidget);
+      expect(find.textContaining('Hàng đã bàn giao cần giữ'), findsOneWidget);
       expect(find.text('Chọn lý do không giao được.'), findsOneWidget);
       expect(enabled(tester, submit('Ghi nhận không giao được')), isFalse);
 
