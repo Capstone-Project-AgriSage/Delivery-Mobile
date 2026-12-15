@@ -16,6 +16,12 @@ class FakePositionSource implements PositionSource {
   final opened = <LocationAccess>[];
   final controller = StreamController<LocationSample>.broadcast();
 
+  /// What `lastKnown()` answers.
+  LocationSample? lastKnownSample;
+
+  @override
+  Future<LocationSample?> lastKnown() async => lastKnownSample;
+
   @override
   Future<LocationAccess> ensureAccess({bool request = false}) async {
     if (request && access == LocationAccess.denied) {

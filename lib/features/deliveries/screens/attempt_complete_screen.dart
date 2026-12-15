@@ -6,6 +6,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/network/app_exception.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/action_button.dart';
+import '../../../core/widgets/section_card.dart';
+import '../../../router/app_router.dart';
 import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
@@ -14,6 +18,7 @@ import '../data/delivery_repository.dart';
 import '../data/proof_photo.dart';
 import '../providers/delivery_detail_providers.dart';
 import '../widgets/proof_photo_field.dart';
+import '../widgets/signature_pad.dart';
 
 /// Ends the running attempt: everything delivered, part of it, or nothing. A delivery needs the receiver's name and a
 /// photo; a partial one also says why the rest stayed; a failed one needs only the reason (and moves no stock).
@@ -28,7 +33,6 @@ class AttemptCompleteScreen extends ConsumerStatefulWidget {
 }
 
 class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
-  final _codCash = TextEditingController(text: '0');
   final _receiver = TextEditingController();
   final _note = TextEditingController();
   final Map<String, int> _packs = {};
@@ -43,19 +47,37 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Exchange at home: the cash refund handed over with the goods, signed for by the recipient.
+  final _signature = SignatureController();
+  bool _cashGiven = false;
+
+  /// One-trip exchange: who checked the old goods on the video call.
+  String? _deciderId;
+
+  /// COD order: the cash collected at the door (typed on a partial delivery) and the driver's confirmation.
+  final _codAmount = TextEditingController();
+  bool _codConfirmed = false;
+
+  bool get _refused => widget.outcome == AttemptOutcome.refused;
+
   bool get _needsPhoto => widget.outcome != AttemptOutcome.failed;
 
   @override
   void initState() {
     super.initState();
+    _signature.addListener(_onSigned);
     if (_needsPhoto) WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
   }
 
+  void _onSigned() => setState(() {});
+
   @override
   void dispose() {
-    _codCash.dispose();
+    _signature.removeListener(_onSigned);
+    _signature.dispose();
     _receiver.dispose();
     _note.dispose();
+    _codAmount.dispose();
     super.dispose();
   }
 
@@ -82,7 +104,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     }
   }
 
-  AttemptDraft _draft(List<CarriedLine> lines) => AttemptDraft(
+  AttemptDraft _draft(Delivery delivery, List<CarriedLine> lines) => AttemptDraft(
         outcome: widget.outcome,
         lines: lines,
         packs: _packs,
@@ -90,9 +112,34 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         hasPhoto: _photo != null,
         failureReasonCode: _reason,
         note: _note.text,
+        cashDue: _cashDue(delivery) != null,
+        cashHandedOver: _cashGiven,
+        hasSignature: !_signature.isEmpty,
+        isExchange: delivery.exchange != null,
+        deciderId: _deciderId,
+        codDue: delivery.payment?.collectsCash == true ? delivery.payment!.amountToCollect : 0,
+        codConfirmed: _codConfirmed,
+        codAmountText: _codAmount.text,
       );
 
-  String _doneMessage(String status) => switch (status) {
+  /// The cash the driver hands over with the goods and the words for it: the store's refund of an exchange at home.
+  static ({double amount, String text})? _cashDue(Delivery delivery) {
+    if (delivery.exchange case final exchange? when exchange.cashAtDoor > 0) {
+      return (amount: exchange.cashAtDoor, text: 'hoàn tiền đổi hàng, ${exchange.returnNumber}');
+    }
+    if (delivery.cashRefund case final cash? when cash.isPending) {
+      return (amount: cash.amount, text: 'hoàn tiền đổi hàng, ${cash.refundNumber}');
+    }
+    return null;
+  }
+
+  String _title(Delivery? delivery) => delivery?.exchange != null && widget.outcome == AttemptOutcome.full
+      ? 'Đã đổi hàng'
+      : widget.outcome.title;
+
+  String _doneMessage(Delivery delivery, String status) => switch (status) {
+        _ when _refused => 'Đã ghi nhận không đổi hàng. Mang hàng mới về cửa hàng.',
+        DeliveryStatus.delivered when delivery.exchange != null => 'Đã đổi hàng xong.',
         DeliveryStatus.delivered => 'Đã giao xong phiếu.',
         DeliveryStatus.partiallyDelivered => 'Đã ghi nhận giao một phần. Cửa hàng sẽ xuất phát lại phần còn lại.',
         _ => 'Đã ghi nhận không giao được. Phiếu chờ cửa hàng xuất phát lại.',
@@ -100,10 +147,8 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
   Future<void> _submit(Delivery delivery, List<CarriedLine> lines) async {
     final attempt = delivery.activeAttempt;
-    final draft = _draft(lines);
+    final draft = _draft(delivery, lines);
     if (_busy || attempt == null || !draft.isValid) return;
-    final cash = double.tryParse(_codCash.text) ?? -1;
-    if (cash < 0 || cash > (delivery.payment?.amountToCollect ?? 0)) { _say('Tiền mặt không hợp lệ hoặc vượt số COD cần thu.'); return; }
 
     setState(() {
       _busy = true;
@@ -120,9 +165,18 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         }
         proofUrl = _uploadedUrl;
       }
-      final updated = await controller.completeAttempt(attempt.id, draft.toRequest(proofImageUrl: proofUrl).withCodCash(widget.outcome == AttemptOutcome.failed ? 0 : cash));
+      String? signatureUrl;
+      if (draft.handsOverCash) {
+        final png = await ref.read(signaturePngProvider)(_signature);
+        if (png == null) throw const AppException(kind: AppErrorKind.unknown, message: 'Lấy chữ ký người nhận tiền.');
+        signatureUrl = await ref.read(deliveryRepositoryProvider).uploadSignature(png);
+      }
+      final updated = await controller.completeAttempt(
+        attempt.id,
+        draft.toRequest(proofImageUrl: proofUrl, signatureImageUrl: signatureUrl),
+      );
       if (!mounted) return;
-      _say(_doneMessage(updated.status));
+      _say(_doneMessage(delivery, updated.status));
       context.pop();
     } on AppException catch (error) {
       if (!mounted) return;
@@ -146,8 +200,11 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
       if (uri == null || !['http', 'https'].contains(uri.scheme) || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
         if (mounted) _say('Không mở được liên kết thanh toán.');
       }
-    } on AppException catch (e) { if (mounted) _say(e.message); }
-    finally { if (mounted) setState(() => _busy = false); }
+    } on AppException catch (error) {
+      if (mounted) _say(error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -157,7 +214,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.surfaceSubtle,
-      appBar: AppBar(title: Text(widget.outcome.title)),
+      appBar: AppBar(title: Text(_title(delivery))),
       body: delivery == null
           ? const Center(child: CircularProgressIndicator())
           : delivery.activeAttempt == null
@@ -171,90 +228,200 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     final lines = carriedLines(delivery);
     final failed = widget.outcome == AttemptOutcome.failed;
     final partial = widget.outcome == AttemptOutcome.partial;
+    final exchange = delivery.exchange;
+    final cash = _cashDue(delivery);
+    final codPayment = !failed && delivery.payment?.collectsCash == true ? delivery.payment : null;
+    var step = 0;
+
+    if (_refused) return _refusedForm(delivery, exchange);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (!failed && delivery.payment?.isCod == true) ...[
-          Text('COD còn cần thu: ${delivery.payment!.amountToCollect.toStringAsFixed(0)} đ', style: AppTextStyles.bodyLarge),
-          const SizedBox(height: 8),
-          TextField(controller: _codCash, keyboardType: TextInputType.number, enabled: !_busy,
-            decoration: const InputDecoration(labelText: 'Tiền mặt thực tế đã thu'), onChanged: (_) => setState(() {})),
-          TextButton(onPressed: _busy ? null : () => _payCod(delivery), child: const Text('Khách chuyển khoản trực tiếp về cửa hàng (payOS)')),
-          TextButton(onPressed: _busy ? null : () => ref.read(deliveryDetailProvider(widget.deliveryId).notifier).reload(), child: const Text('Cập nhật kết quả thanh toán từ hệ thống')),
-          const Text('Nếu khách chuyển khoản, để tiền mặt bằng 0. Thu thiếu hoặc giao thiếu: đơn tiếp tục chờ xử lý, không ghi thành mua chịu.'),
-          const SizedBox(height: 16),
-        ],
+        _TripBanner(delivery: delivery),
+        const SizedBox(height: 12),
+        // The required parts are numbered steps, done top to bottom; the note is optional and has no number.
         if (!failed) ...[
-          Text(
-            partial ? 'Nhập số lượng thực tế đã giao cho từng mặt hàng.' : 'Bạn xác nhận đã giao đủ số hàng mang theo:',
-            style: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
+          SectionCard(
+            step: ++step,
+            title: 'Hàng đã giao',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  partial ? 'Nhập số lượng thực tế đã giao cho từng mặt hàng.' : 'Bạn xác nhận đã giao đủ số hàng mang theo:',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                for (final line in lines) ...[
+                  if (partial)
+                    _PackRow(
+                      line: line,
+                      value: _packs[line.line.id] ?? 0,
+                      onChanged: (value) => setState(() => _packs[line.line.id] = value),
+                    )
+                  else
+                    _CarriedRow(line: line),
+                  if (line != lines.last) const SizedBox(height: 8),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
-          for (final line in lines) ...[
-            if (partial)
-              _PackRow(
-                line: line,
-                value: _packs[line.line.id] ?? 0,
-                onChanged: (value) => setState(() => _packs[line.line.id] = value),
-              )
-            else
-              _CarriedRow(line: line),
-            const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          SectionCard(
+            step: ++step,
+            title: 'Người nhận và ảnh bằng chứng',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _receiver,
+                  onChanged: (_) => setState(() {}),
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên người nhận *',
+                    hintText: 'Nhập tên người nhận hàng',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ProofPhotoField(
+                  label: 'Ảnh bằng chứng giao hàng',
+                  required: true,
+                  photo: _photo,
+                  enabled: !_busy,
+                  onTake: _takePhoto,
+                  onRemove: () => setState(() {
+                    _photo = null;
+                    _uploadedUrl = null;
+                  }),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (exchange != null && widget.outcome == AttemptOutcome.full) ...[
+            SectionCard(
+              step: ++step,
+              title: 'Hàng cũ đã nhận',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _OldItems(exchange: exchange),
+                  const SizedBox(height: 12),
+                  _DeciderPicker(
+                    deciders: exchange.deciders,
+                    selected: _deciderId,
+                    enabled: !_busy,
+                    onSelected: (id) => setState(() => _deciderId = id),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
-          const SizedBox(height: 8),
-          TextField(
-            controller: _receiver,
-            onChanged: (_) => setState(() {}),
-            textCapitalization: TextCapitalization.words,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(labelText: 'Tên người nhận *', hintText: 'Nhập tên người nhận hàng'),
+          if (cash != null) ...[
+            SectionCard(
+              step: ++step,
+              title: 'Tiền hoàn cho khách',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Đưa khách ${formatVnd(cash.amount)} tiền mặt (${cash.text}).',
+                    key: const Key('cash_refund_amount'),
+                    style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  // A ListTile paints on the nearest Material: give it its own above the card's coloured box.
+                  Material(
+                    type: MaterialType.transparency,
+                    child: CheckboxListTile(
+                      key: const Key('cash_handed_over'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _cashGiven,
+                      onChanged: _busy ? null : (value) => setState(() => _cashGiven = value ?? false),
+                      title: const Text('Đã đưa đủ tiền cho người nhận'),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Chữ ký người nhận *', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                  const SizedBox(height: 6),
+                  SignaturePad(controller: _signature, enabled: !_busy),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ],
+        if (codPayment != null) ...[
+          TextButton(
+            onPressed: _busy ? null : () => _payCod(delivery),
+            child: const Text('Khách chuyển khoản trực tiếp về cửa hàng (payOS)'),
           ),
-          const SizedBox(height: 16),
-          ProofPhotoField(
-            label: 'Ảnh bằng chứng giao hàng',
-            required: true,
-            photo: _photo,
-            enabled: !_busy,
-            onTake: _takePhoto,
-            onRemove: () => setState(() {
-              _photo = null;
-              _uploadedUrl = null;
-            }),
+          TextButton(
+            onPressed: _busy ? null : () => ref.read(deliveryDetailProvider(widget.deliveryId).notifier).reload(),
+            child: const Text('Cập nhật kết quả thanh toán từ hệ thống'),
           ),
-          const SizedBox(height: 16),
+          SectionCard(
+            step: ++step,
+            title: 'Thu tiền COD',
+            child: _CodCollect(
+              payment: codPayment,
+              partial: partial,
+              amount: _codAmount,
+              confirmed: _codConfirmed,
+              enabled: !_busy,
+              onAmountChanged: () => setState(() {}),
+              onConfirmed: (value) => setState(() => _codConfirmed = value),
+            ),
+          ),
+          const SizedBox(height: 12),
         ],
         if (widget.outcome != AttemptOutcome.full) ...[
-          DropdownButtonFormField<String>(
-            initialValue: _reason,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: failed ? 'Lý do không giao được *' : 'Lý do phần chưa giao *'),
-            items: [
-              for (final entry in failureReasonLabels.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-            ],
-            onChanged: _busy ? null : (value) => setState(() => _reason = value),
+          SectionCard(
+            step: ++step,
+            title: failed ? 'Lý do không giao được *' : 'Lý do phần chưa giao *',
+            child: _ReasonPicker(
+              selected: _reason,
+              enabled: !_busy,
+              onSelected: (code) => setState(() => _reason = code),
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
         ],
-        TextField(
-          controller: _note,
-          onChanged: (_) => setState(() {}),
-          minLines: 2,
-          maxLines: 4,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: 'Ghi chú',
-            hintText: failed ? 'Mô tả thêm tình huống...' : 'VD: Giao cho người thân...',
+        SectionCard(
+          child: TextField(
+            controller: _note,
+            onChanged: (_) => setState(() {}),
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Ghi chú',
+              hintText: failed ? 'Mô tả thêm tình huống...' : 'VD: Giao cho người thân...',
+              alignLabelWithHint: true,
+            ),
           ),
         ),
         if (failed) ...[
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10)),
-            child: Text(
-              'Hàng đã bàn giao cần giữ để giao lại hoặc kiểm nhận khi trả về kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
-              style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+            decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, size: 18, color: AppColors.statusWarning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Hàng đã bàn giao cần giữ để giao lại hoặc kiểm nhận khi trả về kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
+                    style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -263,16 +430,106 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     );
   }
 
+  /// "Not exchanged": the staff member on the call did not accept the old goods. Nothing is handed over; who decided,
+  /// why, and a photo of the old goods are recorded, and the new goods go back to the store.
+  Widget _refusedForm(Delivery delivery, DeliveryExchange? exchange) {
+    var step = 0;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _TripBanner(delivery: delivery),
+        const SizedBox(height: 12),
+        if (exchange != null) ...[
+          SectionCard(
+            step: ++step,
+            title: 'Hàng cũ đã kiểm tra',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _OldItems(exchange: exchange),
+                const SizedBox(height: 12),
+                _DeciderPicker(
+                  deciders: exchange.deciders,
+                  selected: _deciderId,
+                  enabled: !_busy,
+                  onSelected: (id) => setState(() => _deciderId = id),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        SectionCard(
+          step: ++step,
+          title: 'Lý do và ảnh hàng cũ',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const Key('refused-note'),
+                controller: _note,
+                onChanged: (_) => setState(() {}),
+                minLines: 2,
+                maxLines: 4,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Lý do không đổi hàng *',
+                  hintText: 'VD: Bao đã mở, hàng bị ẩm...',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ProofPhotoField(
+                label: 'Ảnh hàng cũ',
+                required: true,
+                photo: _photo,
+                enabled: !_busy,
+                onTake: _takePhoto,
+                onRemove: () => setState(() {
+                  _photo = null;
+                  _uploadedUrl = null;
+                }),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.info_outline, size: 18, color: AppColors.statusWarning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Không giao hàng mới, không nhận hàng cũ. Mang hàng mới về cửa hàng; phiếu giao và yêu cầu đổi hàng sẽ bị hủy.',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
   Widget _submitBar(Delivery delivery) {
     final lines = carriedLines(delivery);
-    final draft = _draft(lines);
+    final draft = _draft(delivery, lines);
     final failed = widget.outcome == AttemptOutcome.failed;
 
     return Container(
-      decoration: const BoxDecoration(color: AppColors.surface, border: Border(top: BorderSide(color: AppColors.borderSubtle))),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        boxShadow: [BoxShadow(color: Color(0x1A000000), blurRadius: 16, offset: Offset(0, -4))],
+      ),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -282,26 +539,351 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                   width: double.infinity,
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: AppColors.statusErrorSurface, borderRadius: BorderRadius.circular(8)),
+                  decoration: BoxDecoration(color: AppColors.statusErrorSurface, borderRadius: BorderRadius.circular(10)),
                   child: Text(_error!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusError)),
                 )
               else if (draft.problem != null && !_busy)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(draft.problem!, style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary)),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, size: 16, color: AppColors.statusWarning),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(draft.problem!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                      ),
+                      // Everything was counted as delivered: that is a full delivery, one tap away.
+                      if (draft.deliversEverything)
+                        TextButton(
+                          key: const Key('switch-to-full'),
+                          onPressed: () =>
+                              context.pushReplacement(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+                          child: const Text('Chuyển sang Giao hết'),
+                        ),
+                    ],
+                  ),
                 ),
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: draft.isValid && !_busy ? () => _submit(delivery, lines) : null,
-                  style: failed ? ElevatedButton.styleFrom(backgroundColor: AppColors.statusError) : null,
-                  icon: _busy
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Icon(failed ? Icons.event_repeat : Icons.check_circle_outline),
-                  label: Text(failed ? 'Ghi nhận không giao được' : delivery.payment?.isCod == true ? 'Xác nhận đã giao & thu tiền' : 'Xác nhận giao thành công'),
+                child: ActionButton(
+                  label: _refused
+                      ? 'Ghi nhận không đổi hàng'
+                      : failed
+                          ? 'Ghi nhận không giao được'
+                          : delivery.exchange != null
+                              ? 'Xác nhận đã đổi hàng'
+                              : 'Xác nhận đã giao',
+                  icon: failed || _refused ? Icons.event_repeat : Icons.check_circle_outline,
+                  tone: failed || _refused ? ActionTone.danger : ActionTone.primary,
+                  busy: _busy,
+                  onPressed: draft.isValid ? () => _submit(delivery, lines) : null,
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The old goods of a one-trip exchange, in the packs the Farmer bought.
+class _OldItems extends StatelessWidget {
+  const _OldItems({required this.exchange});
+
+  final DeliveryExchange exchange;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (final item in exchange.oldItems)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              children: [
+                const Icon(Icons.assignment_return_outlined, size: 20, color: AppColors.textSecondary),
+                const SizedBox(width: 10),
+                Expanded(child: Text(item.productName, style: AppTextStyles.bodyMedium)),
+                const SizedBox(width: 8),
+                Text('${item.quantity} ${item.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The store owner or sales staff member who checked the old goods on the video call: the record of the decision.
+class _DeciderPicker extends StatelessWidget {
+  const _DeciderPicker({required this.deciders, required this.selected, required this.enabled, required this.onSelected});
+
+  final List<ExchangeDecider> deciders;
+  final String? selected;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Người kiểm tra qua video *', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+        const SizedBox(height: 6),
+        if (deciders.isEmpty)
+          Text('Cửa hàng chưa có chủ cửa hàng hoặc nhân viên bán hàng nào. Gọi cửa hàng để được hỗ trợ.',
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusError))
+        else
+          // A ListTile paints on the nearest Material: give it its own above the card's coloured box.
+          Material(
+            type: MaterialType.transparency,
+            child: RadioGroup<String>(
+              groupValue: selected,
+              onChanged: (value) {
+                if (enabled && value != null) onSelected(value);
+              },
+              child: Column(
+                children: [
+                  for (final d in deciders)
+                    RadioListTile<String>(
+                      key: ValueKey('decider-${d.userId}'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      enabled: enabled,
+                      value: d.userId,
+                      title: Text(d.fullName),
+                      subtitle: Text(d.roleLabel),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Which trip and which attempt this form ends, so the driver never closes the wrong one.
+/// COD: the cash to collect at the door, big, and the driver's word that it is in hand. The goods are handed over only
+/// after this is ticked. On a partial delivery the driver types the cash collected for the goods actually handed over.
+class _CodCollect extends StatelessWidget {
+  const _CodCollect({
+    required this.payment,
+    required this.partial,
+    required this.amount,
+    required this.confirmed,
+    required this.enabled,
+    required this.onAmountChanged,
+    required this.onConfirmed,
+  });
+
+  final DeliveryPayment payment;
+  final bool partial;
+  final TextEditingController amount;
+  final bool confirmed;
+  final bool enabled;
+  final VoidCallback onAmountChanged;
+  final ValueChanged<bool> onConfirmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final due = payment.amountToCollect;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(partial ? 'Cần thu tối đa (cả chuyến)' : 'Số tiền cần thu của khách',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+              const SizedBox(height: 2),
+              Text(
+                formatVnd(due),
+                key: const Key('cod_amount_due'),
+                style: AppTextStyles.bodyLarge.copyWith(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.statusWarning),
+              ),
+            ],
+          ),
+        ),
+        if (partial) ...[
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('cod_amount_input'),
+            controller: amount,
+            enabled: enabled,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => onAmountChanged(),
+            decoration: const InputDecoration(
+              labelText: 'Số tiền đã thu thực tế (đ) *',
+              hintText: 'Tiền của phần hàng đã giao',
+              prefixIcon: Icon(Icons.payments_outlined),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Chỉ thu tiền cho phần hàng đã giao. Cửa hàng sẽ đối chiếu; thu thiếu sẽ được ghi thành sự cố.',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+          ),
+        ],
+        Material(
+          type: MaterialType.transparency,
+          child: CheckboxListTile(
+            key: const Key('cod_confirmed'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: confirmed,
+            onChanged: enabled ? (value) => onConfirmed(value ?? false) : null,
+            title: Text(partial ? 'Tôi đã thu đủ số tiền trên bằng tiền mặt' : 'Tôi đã thu đủ ${formatVnd(due)} tiền mặt'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TripBanner extends StatelessWidget {
+  const _TripBanner({required this.delivery});
+
+  final Delivery delivery;
+
+  @override
+  Widget build(BuildContext context) {
+    final attempt = delivery.activeAttempt!;
+    final address = delivery.address.fullAddress;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
+            child: const Icon(Icons.local_shipping, color: Colors.white, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${delivery.deliveryNumber} · lần ${attempt.attemptNumber}',
+                  style: AppTextStyles.caption.copyWith(color: AppColors.primaryDark, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  delivery.address.recipientName ?? 'Chưa có tên người nhận',
+                  style: AppTextStyles.bodyLarge.copyWith(fontWeight: FontWeight.w700),
+                ),
+                if (address.isNotEmpty)
+                  Text(address, style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The reasons as large tiles, two per row: one tap, no menu to open on the road.
+class _ReasonPicker extends StatelessWidget {
+  const _ReasonPicker({required this.selected, required this.enabled, required this.onSelected});
+
+  final String? selected;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  static const _icons = <String, IconData>{
+    'CUSTOMER_ABSENT': Icons.person_off_outlined,
+    'UNREACHABLE': Icons.phone_disabled_outlined,
+    'CUSTOMER_REFUSED': Icons.do_not_disturb_alt_outlined,
+    'DAMAGED': Icons.broken_image_outlined,
+    'WEATHER': Icons.thunderstorm_outlined,
+    'VEHICLE_ISSUE': Icons.two_wheeler,
+    'ADDRESS_ISSUE': Icons.wrong_location_outlined,
+    'OTHER': Icons.more_horiz,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 8) / 2;
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final entry in failureReasonLabels.entries)
+              SizedBox(
+                width: width,
+                child: _ReasonTile(
+                  key: ValueKey('reason-${entry.key}'),
+                  label: entry.value,
+                  icon: _icons[entry.key] ?? Icons.more_horiz,
+                  selected: entry.key == selected,
+                  onTap: enabled ? () => onSelected(entry.key) : null,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ReasonTile extends StatelessWidget {
+  const _ReasonTile({super.key, required this.label, required this.icon, required this.selected, required this.onTap});
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.primaryDark : AppColors.textSecondary;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? AppColors.primaryLight : AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: selected ? AppColors.primary : AppColors.borderSubtle, width: selected ? 1.6 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(selected ? Icons.check_circle : icon, size: 20, color: selected ? AppColors.primary : color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.bodySmall.copyWith(
+                        color: selected ? AppColors.primaryDark : AppColors.textPrimary,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -317,12 +899,18 @@ class _CarriedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(child: Text(line.line.productName, style: AppTextStyles.bodyMedium)),
-        const SizedBox(width: 8),
-        Text('${line.maxPacks} ${line.line.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
-      ],
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle, size: 20, color: AppColors.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text(line.line.productName, style: AppTextStyles.bodyMedium)),
+          const SizedBox(width: 8),
+          Text('${line.maxPacks} ${line.line.packagingName}', style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w700)),
+        ],
+      ),
     );
   }
 }
@@ -339,12 +927,8 @@ class _PackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final id = line.line.id;
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.borderSubtle),
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
       child: Row(
         children: [
           Expanded(
@@ -363,18 +947,22 @@ class _PackRow extends StatelessWidget {
           IconButton(
             key: ValueKey('minus-$id'),
             tooltip: 'Giảm',
+            iconSize: 34,
+            color: AppColors.primary,
             onPressed: value > 0 ? () => onChanged(value - 1) : null,
-            icon: const Icon(Icons.remove_circle_outline),
+            icon: const Icon(Icons.remove_circle),
           ),
           SizedBox(
-            width: 32,
-            child: Text('$value', textAlign: TextAlign.center, style: AppTextStyles.h4),
+            width: 36,
+            child: Text('$value', textAlign: TextAlign.center, style: AppTextStyles.h3),
           ),
           IconButton(
             key: ValueKey('plus-$id'),
             tooltip: 'Tăng',
+            iconSize: 34,
+            color: AppColors.primary,
             onPressed: value < line.maxPacks ? () => onChanged(value + 1) : null,
-            icon: const Icon(Icons.add_circle_outline),
+            icon: const Icon(Icons.add_circle),
           ),
         ],
       ),

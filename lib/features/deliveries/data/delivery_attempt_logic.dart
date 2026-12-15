@@ -67,11 +67,25 @@ List<CarriedLine> carriedLines(Delivery delivery) {
 
 int _atLeastOne(int value) => value < 1 ? 1 : value;
 
+/// Whole packs the running attempt carries over all its lines.
+int carriedPacks(List<CarriedLine> lines) => lines.fold(0, (sum, line) => sum + line.maxPacks);
+
+/// A part can only be delivered when the trip carries more than one pack: with one pack (or none) the driver either
+/// hands it over or does not.
+bool canDeliverPart(List<CarriedLine> lines) => carriedPacks(lines) > 1;
+
+/// What [AttemptDraft.problem] says when a "partial" delivery hands over everything the trip carries.
+const deliveredEverythingProblem = 'Đã giao đủ thì chọn Giao hết.';
+
 /// What the driver reports at the end of an attempt.
 enum AttemptOutcome {
   full('Giao thành công toàn bộ'),
   partial('Giao một phần'),
-  failed('Không giao được');
+  failed('Không giao được'),
+
+  /// Only on the delivery of a one-trip exchange: the staff member on the video call did not accept the old goods, so
+  /// nothing is exchanged and the new goods go back to the store (EXCHANGE_REFUSED).
+  refused('Không đổi hàng');
 
   const AttemptOutcome(this.title);
 
@@ -103,27 +117,43 @@ class CompleteAttemptRequest {
     this.proofImageUrl,
     this.failureReasonCode,
     this.note,
-    this.codCashCollected = 0,
+    this.cashHandedOver,
+    this.signatureImageUrl,
+    this.exchangeDecidedBy,
+    this.codCashCollected,
   });
 
   final List<DeliveredItem> items;
+
+  /// COD order: the cash the driver collected at the door on this attempt.
+  final double? codCashCollected;
+
+  /// One-trip exchange: the store owner or sales staff member who checked the old goods on the video call.
+  final String? exchangeDecidedBy;
   final String? receiverName;
   final String? proofImageUrl;
   final String? failureReasonCode;
   final String? note;
-  final double codCashCollected;
-  CompleteAttemptRequest withCodCash(double cash) => CompleteAttemptRequest(items: items, receiverName: receiverName,
-    proofImageUrl: proofImageUrl, failureReasonCode: failureReasonCode, note: note, codCashCollected: cash);
+
+  /// Only for a delivery carrying a pending cash refund (exchange at home): the cash was handed over, signed for.
+  final bool? cashHandedOver;
+  final String? signatureImageUrl;
 
   Map<String, dynamic> toJson() => {
-        if (codCashCollected > 0) 'codCashCollected': codCashCollected,
         'items': [for (final item in items) item.toJson()],
         'receiverName': receiverName,
         'proofImageUrl': proofImageUrl,
         'failureReasonCode': failureReasonCode,
         'note': note,
+        if (cashHandedOver != null) 'cashHandedOver': cashHandedOver,
+        if (signatureImageUrl != null) 'signatureImageUrl': signatureImageUrl,
+        if (exchangeDecidedBy != null) 'exchangeDecidedBy': exchangeDecidedBy,
+        if (codCashCollected != null) 'codCashCollected': codCashCollected,
       };
 }
+
+/// The reason code of a refused one-trip exchange.
+const exchangeRefusedReason = 'EXCHANGE_REFUSED';
 
 /// What the driver has filled in so far. It knows what is still missing ([problem]) and, once complete, how to become the
 /// request. Nothing is sent for a form that has a problem.
@@ -136,10 +166,55 @@ class AttemptDraft {
     this.hasPhoto = false,
     this.failureReasonCode,
     this.note = '',
+    this.cashDue = false,
+    this.cashHandedOver = false,
+    this.hasSignature = false,
+    this.isExchange = false,
+    this.deciderId,
+    this.codDue = 0,
+    this.codConfirmed = false,
+    this.codAmountText = '',
   });
+
+  /// COD order: the cash still to collect on this trip (`payment.amountToCollect`); 0 when nothing is to collect.
+  final double codDue;
+
+  /// The driver ticked that the cash is in hand.
+  final bool codConfirmed;
+
+  /// Partial delivery of a COD order: the cash the driver typed (đồng). A full delivery collects exactly [codDue].
+  final String codAmountText;
+
+  /// Cash is collected with this form: a COD order and goods are handed over.
+  bool get collectsCod =>
+      codDue > 0 && (outcome == AttemptOutcome.full || outcome == AttemptOutcome.partial) && items.isNotEmpty;
+
+  /// The cash this form reports as collected: all of [codDue] on a full delivery, what was typed on a partial one.
+  double? get codAmount {
+    if (!collectsCod) return null;
+    if (outcome == AttemptOutcome.full) return codDue;
+    final digits = codAmountText.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.isEmpty ? null : double.parse(digits);
+  }
+
+  /// The delivery of a one-trip exchange at home: all the new goods or none, and the staff member who checked the old
+  /// goods on the video call is named for both outcomes.
+  final bool isExchange;
+  final String? deciderId;
+
+  bool get _needsDecider => isExchange && (outcome == AttemptOutcome.full || outcome == AttemptOutcome.refused);
 
   final AttemptOutcome outcome;
   final List<CarriedLine> lines;
+
+  /// The delivery carries a pending cash refund (exchange at home): handed over with any goods, with a signature.
+  final bool cashDue;
+  final bool cashHandedOver;
+  final bool hasSignature;
+
+  /// The cash goes with this form: goods are handed over and the refund is still pending.
+  bool get handsOverCash =>
+      cashDue && outcome != AttemptOutcome.failed && outcome != AttemptOutcome.refused && items.isNotEmpty;
 
   /// Packs delivered per line (keyed by the line's id), for a partial delivery.
   final Map<String, int> packs;
@@ -152,6 +227,7 @@ class AttemptDraft {
   List<DeliveredItem> get items {
     switch (outcome) {
       case AttemptOutcome.failed:
+      case AttemptOutcome.refused:
         return const [];
       case AttemptOutcome.full:
         return [
@@ -172,33 +248,64 @@ class AttemptDraft {
     return entered > line.maxPacks ? line.maxPacks : entered;
   }
 
+  /// A partial delivery whose counts add up to everything the trip carries: that is a full delivery (the server records
+  /// it as one), so the form asks for [AttemptOutcome.full] instead.
+  bool get deliversEverything =>
+      outcome == AttemptOutcome.partial && lines.isNotEmpty && lines.every((line) => _clampPacks(line) >= line.maxPacks);
+
   /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
   String? get problem {
+    if (outcome == AttemptOutcome.refused) {
+      if (!isExchange) return 'Chỉ dùng khi giao hàng đổi tại nhà.';
+      if (_blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';
+      if (note.trim().isEmpty) return 'Ghi lý do không nhận hàng cũ.';
+      if (!hasPhoto) return 'Chụp ảnh hàng cũ.';
+      return null;
+    }
+    if (isExchange && outcome == AttemptOutcome.partial) return 'Đổi hàng phải giao đủ hoặc không đổi.';
     if (outcome == AttemptOutcome.failed) {
       return _blank(failureReasonCode) ? 'Chọn lý do không giao được.' : null;
     }
     if (items.isEmpty) {
       return outcome == AttemptOutcome.partial ? 'Nhập số lượng đã giao.' : 'Lần giao này không mang hàng nào.';
     }
+    // A part means something stays behind: at least one pack is not delivered on this trip.
+    if (deliversEverything) return deliveredEverythingProblem;
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
     if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
+    if (_needsDecider && _blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';
     if (outcome == AttemptOutcome.partial && _blank(failureReasonCode)) return 'Chọn lý do cho phần chưa giao.';
+    if (handsOverCash && !cashHandedOver) return 'Xác nhận đã đưa tiền hoàn cho khách.';
+    if (handsOverCash && !hasSignature) return 'Lấy chữ ký người nhận tiền.';
+    if (collectsCod) {
+      final amount = codAmount;
+      if (amount == null || amount <= 0) return 'Nhập số tiền COD đã thu.';
+      if (amount > codDue) return 'Số tiền COD không được vượt quá số cần thu.';
+      if (!codConfirmed) return 'Xác nhận đã thu đủ tiền COD trước khi giao hàng.';
+    }
     return null;
   }
 
   bool get isValid => problem == null;
 
   /// The request for a complete form. A failed trip needs no receiver and no photo; a delivery needs both (the photo
-  /// is uploaded first and [proofImageUrl] is the address the server gave it).
-  CompleteAttemptRequest toRequest({String? proofImageUrl}) {
+  /// is uploaded first and [proofImageUrl] is the address the server gave it). With a cash refund the signature is
+  /// uploaded too and [signatureImageUrl] is its address.
+  CompleteAttemptRequest toRequest({String? proofImageUrl, String? signatureImageUrl}) {
     if (!isValid) throw StateError('The attempt form is not complete: $problem');
     final failed = outcome == AttemptOutcome.failed;
+    final refused = outcome == AttemptOutcome.refused;
     return CompleteAttemptRequest(
       items: items,
-      receiverName: failed ? null : receiverName.trim(),
+      receiverName: failed || refused ? null : receiverName.trim(),
+      // A refused exchange keeps the photo: it shows the old goods that were not accepted.
       proofImageUrl: failed ? null : proofImageUrl,
-      failureReasonCode: _blank(failureReasonCode) ? null : failureReasonCode,
+      failureReasonCode: refused ? exchangeRefusedReason : (_blank(failureReasonCode) ? null : failureReasonCode),
       note: note.trim().isEmpty ? null : note.trim(),
+      cashHandedOver: handsOverCash ? true : null,
+      signatureImageUrl: handsOverCash ? signatureImageUrl : null,
+      exchangeDecidedBy: _needsDecider ? deciderId : null,
+      codCashCollected: codAmount,
     );
   }
 }

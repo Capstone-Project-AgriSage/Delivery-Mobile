@@ -178,6 +178,26 @@ class FakeDeliveryRepository implements DeliveryRepository {
     return 'https://files.example/delivery-proofs/${uploads.length}.jpg';
   }
 
+  /// Signatures uploaded for a cash refund (exchange at home), as PNG bytes.
+  final signatures = <List<int>>[];
+
+  @override
+  Future<String> uploadSignature(List<int> pngBytes) async {
+    calls.add({'uploadSignature': pngBytes.length});
+    signatures.add(pngBytes);
+    if (uploadError != null) throw uploadError!;
+    return 'https://files.example/delivery-proofs/signature-${signatures.length}.png';
+  }
+
+  /// The route the "server" answers for an attempt id (`GET .../attempts/{attemptId}/locations`); none by default.
+  final Map<String, List<LocationSample>> routes = {};
+
+  @override
+  Future<List<LocationSample>> route(String id, String attemptId) async {
+    calls.add({'route': attemptId});
+    return routes[attemptId] ?? const [];
+  }
+
   /// Positions sent, one entry per call. Set [locationsError] to make the next sends fail.
   final sentLocations = <({String id, String attemptId, List<LocationSample> points})>[];
   Object? locationsError;

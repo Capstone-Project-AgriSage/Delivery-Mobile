@@ -15,13 +15,19 @@ abstract class PositionSource {
   /// Positions while the attempt runs, also with the screen off (Android foreground service with a notification).
   Stream<LocationSample> watch();
 
+  /// The phone's last known position (often from Wi-Fi), or null. Used when the GPS stream stays quiet: standing still
+  /// indoors Android keeps the high-accuracy stream waiting for satellites it cannot see.
+  Future<LocationSample?> lastKnown();
+
   /// Opens the phone settings that fix [access] (the app's permissions, or the location switch).
   Future<void> openSettings(LocationAccess access);
 }
 
 class GeolocatorPositionSource implements PositionSource {
-  // A point every ~30 m, or every 20 s when the driver stands still: enough for a map, light on the battery.
-  static const _distanceFilterMeters = 30;
+  // A point every 20 s, also while the driver stands still (at a customer's gate, in traffic): a distance filter would
+  // make Android hold every update until the phone has moved that far, and the map would wrongly say the signal is
+  // lost. 3 points a minute is enough for a map and light on the battery.
+  static const _distanceFilterMeters = 0;
   static const _interval = Duration(seconds: 20);
 
   @override
@@ -50,13 +56,19 @@ class GeolocatorPositionSource implements PositionSource {
             setOngoing: true,
           ),
         ),
-      ).map(
-        (position) => LocationSample(
-          latitude: position.latitude,
-          longitude: position.longitude,
-          accuracyMeters: position.accuracy.isFinite && position.accuracy >= 0 ? position.accuracy : null,
-          recordedAt: position.timestamp,
-        ),
+      ).map(_sample);
+
+  @override
+  Future<LocationSample?> lastKnown() async {
+    final position = await Geolocator.getLastKnownPosition();
+    return position == null ? null : _sample(position);
+  }
+
+  static LocationSample _sample(Position position) => LocationSample(
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracyMeters: position.accuracy.isFinite && position.accuracy >= 0 ? position.accuracy : null,
+        recordedAt: position.timestamp,
       );
 
   @override

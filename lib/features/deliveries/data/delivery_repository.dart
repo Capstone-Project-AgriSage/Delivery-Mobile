@@ -84,6 +84,12 @@ class DeliveryRepository {
         );
       });
 
+  /// The route of an attempt, oldest point first (FLOW_2 §9a). A driver reads the routes of their own deliveries.
+  Future<List<LocationSample>> route(String id, String attemptId) => guardApi(() async {
+        final response = await _dio.get<List<dynamic>>('/api/deliveries/$id/attempts/$attemptId/locations');
+        return [for (final point in response.data ?? const []) LocationSample.fromJson(point as Map<String, dynamic>)];
+      });
+
   Future<DeliveryIncident> reportIncident(String id, CreateIncidentRequest request) => guardApi(() async {
         final response = await _dio.post<Map<String, dynamic>>('/api/deliveries/$id/incidents', data: request.toJson());
         return DeliveryIncident.fromJson(response.data ?? const {});
@@ -103,6 +109,19 @@ class DeliveryRepository {
         final url = asString(response.data?['url']);
         if (url.isEmpty) {
           throw const AppException(kind: AppErrorKind.unknown, message: 'Không tải được ảnh lên. Vui lòng thử lại.');
+        }
+        return url;
+      });
+
+  /// The recipient's signature for a cash refund (exchange at home): a PNG drawn on the phone, uploaded like a proof photo.
+  Future<String> uploadSignature(List<int> pngBytes) => guardApi(() async {
+        final form = FormData.fromMap({
+          'file': MultipartFile.fromBytes(pngBytes, filename: 'signature.png', contentType: DioMediaType.parse('image/png')),
+        });
+        final response = await _dio.post<Map<String, dynamic>>('/api/files/delivery-proofs', data: form);
+        final url = asString(response.data?['url']);
+        if (url.isEmpty) {
+          throw const AppException(kind: AppErrorKind.unknown, message: 'Không tải được chữ ký lên. Vui lòng thử lại.');
         }
         return url;
       });

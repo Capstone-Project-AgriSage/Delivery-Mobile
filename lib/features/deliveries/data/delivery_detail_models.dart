@@ -228,16 +228,145 @@ class DeliveryAttempt {
 
 /// `GET /api/deliveries/{id}`: the full delivery with its lines, lots and attempts. Every action on a delivery answers
 /// with this, so the screen swaps its state for the answer.
-class DeliveryPaymentInfo {
-  const DeliveryPaymentInfo({required this.settlementType, required this.orderTotal, required this.paidAmount, required this.amountToCollect});
+/// Cash the driver hands over with the replacement of an exchange at home (the store's refund of the difference).
+class CashRefund {
+  const CashRefund({required this.refundNumber, required this.amount, required this.status});
+
+  final String refundNumber;
+  final double amount;
+
+  /// PENDING until the driver hands it over, then COMPLETED.
+  final String status;
+
+  bool get isPending => status == 'PENDING';
+
+  static CashRefund? fromJson(Object? json) => json is Map<String, dynamic>
+      ? CashRefund(refundNumber: asString(json['refundNumber']), amount: asDouble(json['amount']), status: asString(json['status']))
+      : null;
+}
+
+/// The money side of a delivery (`DeliveryResponse.payment`). For a COD order, [amountToCollect] is the cash the driver
+/// must collect at the door for this trip; the other figures explain where it comes from.
+class DeliveryPayment {
+  const DeliveryPayment({
+    required this.settlementType,
+    required this.orderTotal,
+    required this.paidAmount,
+    required this.deliveryValue,
+    required this.amountToCollect,
+    required this.cashCollected,
+    required this.cashRemitted,
+    required this.reconciliationStatus,
+  });
+
+  /// FULL_PAYMENT, CREDIT or COD.
   final String settlementType;
   final double orderTotal;
+
+  /// Paid on the order so far (before and at the door).
   final double paidAmount;
+
+  /// Value of the goods this trip carries.
+  final double deliveryValue;
+
+  /// Cash still to collect on this trip (0 when nothing is due).
   final double amountToCollect;
+
+  /// Cash already collected on this trip.
+  final double cashCollected;
+
+  /// Of [cashCollected], what the driver has handed in to the store.
+  final double cashRemitted;
+
+  /// NOT_COLLECTED, PENDING_RECONCILIATION, PARTIALLY_RECONCILED or RECONCILED.
+  final String reconciliationStatus;
+
   bool get isCod => settlementType == 'COD';
-  factory DeliveryPaymentInfo.fromJson(Map<String, dynamic> json) => DeliveryPaymentInfo(
-    settlementType: asString(json['settlementType']), orderTotal: asDouble(json['orderTotal']),
-    paidAmount: asDouble(json['paidAmount']), amountToCollect: asDouble(json['amountToCollect']));
+
+  /// The driver must collect cash before handing the goods over.
+  bool get collectsCash => isCod && amountToCollect > 0;
+
+  String get reconciliationLabel => switch (reconciliationStatus) {
+        'NOT_COLLECTED' => 'Chưa thu',
+        'PENDING_RECONCILIATION' => 'Đã thu, chưa nộp về cửa hàng',
+        'PARTIALLY_RECONCILED' => 'Đã nộp một phần',
+        'RECONCILED' => 'Đã đối soát',
+        _ => reconciliationStatus,
+      };
+
+  static DeliveryPayment? fromJson(Object? json) => json is Map<String, dynamic>
+      ? DeliveryPayment(
+          settlementType: asString(json['settlementType']),
+          orderTotal: asDouble(json['orderTotal']),
+          paidAmount: asDouble(json['paidAmount']),
+          deliveryValue: asDouble(json['deliveryValue']),
+          amountToCollect: asDouble(json['amountToCollect']),
+          cashCollected: asDouble(json['cashCollected']),
+          cashRemitted: asDouble(json['cashRemitted']),
+          reconciliationStatus: asStringOrNull(json['codReconciliationStatus']) ?? 'NOT_COLLECTED',
+        )
+      : null;
+}
+
+/// One old item the driver takes back on a one-trip exchange at home, in the packs the Farmer bought.
+class ExchangeOldItem {
+  const ExchangeOldItem({required this.productName, required this.packagingName, required this.quantity});
+
+  final String productName;
+  final String packagingName;
+  final int quantity;
+
+  factory ExchangeOldItem.fromJson(Map<String, dynamic> json) => ExchangeOldItem(
+        productName: asString(json['productName']),
+        packagingName: asString(json['packagingName']),
+        quantity: asDouble(json['quantity']).round(),
+      );
+}
+
+/// A store owner or sales staff member who can check the old goods on the video call.
+class ExchangeDecider {
+  const ExchangeDecider({required this.userId, required this.fullName, required this.role});
+
+  final String userId;
+  final String fullName;
+
+  /// STORE_OWNER or SALES_STAFF.
+  final String role;
+
+  String get roleLabel => role == 'STORE_OWNER' ? 'Chủ cửa hàng' : 'Nhân viên bán hàng';
+
+  factory ExchangeDecider.fromJson(Map<String, dynamic> json) =>
+      ExchangeDecider(userId: asString(json['userId']), fullName: asString(json['fullName']), role: asString(json['role']));
+}
+
+/// The delivery of a one-trip exchange at home (EXCHANGES.md, 2026-12-07): the driver brings the new goods and takes the
+/// old ones in the same visit, after a store staff member checked the old goods on a video call. All or nothing.
+class DeliveryExchange {
+  const DeliveryExchange({
+    required this.exchangeId,
+    required this.returnNumber,
+    required this.oldItems,
+    required this.cashAtDoor,
+    required this.deciders,
+  });
+
+  final String exchangeId;
+  final String returnNumber;
+  final List<ExchangeOldItem> oldItems;
+
+  /// Cash the driver hands the customer when the exchange is done (0 when none).
+  final double cashAtDoor;
+  final List<ExchangeDecider> deciders;
+
+  static DeliveryExchange? fromJson(Object? json) => json is Map<String, dynamic>
+      ? DeliveryExchange(
+          exchangeId: asString(json['exchangeId']),
+          returnNumber: asString(json['returnNumber']),
+          oldItems: _list(json['oldItems'], ExchangeOldItem.fromJson),
+          cashAtDoor: asDouble(json['cashAtDoor']),
+          deciders: _list(json['deciders'], ExchangeDecider.fromJson),
+        )
+      : null;
 }
 
 class Delivery {
@@ -256,8 +385,19 @@ class Delivery {
     this.completedAt,
     this.note,
     this.cancelReason,
+    this.cashRefund,
+    this.exchange,
     this.payment,
   });
+
+  /// How the order is paid and, for COD, the cash to collect on this trip. Null from an older server.
+  final DeliveryPayment? payment;
+
+  /// Set for the replacement of a one-trip exchange at home; null for any other delivery.
+  final DeliveryExchange? exchange;
+
+  /// Set for the replacement of an exchange at home whose difference the store refunds in cash.
+  final CashRefund? cashRefund;
 
   final String id;
   final String deliveryNumber;
@@ -271,7 +411,6 @@ class Delivery {
   final DateTime? completedAt;
   final String? note;
   final String? cancelReason;
-  final DeliveryPaymentInfo? payment;
   final List<DeliveryLine> items;
   final List<DeliveryAttempt> attempts;
 
@@ -299,9 +438,11 @@ class Delivery {
       completedAt: asDateTime(json['completedAt']),
       note: asStringOrNull(json['note']),
       cancelReason: asStringOrNull(json['cancelReason']),
-      payment: json['payment'] is Map<String, dynamic> ? DeliveryPaymentInfo.fromJson(json['payment'] as Map<String, dynamic>) : null,
       items: _list(json['items'], DeliveryLine.fromJson),
       attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
+      cashRefund: CashRefund.fromJson(json['cashRefund']),
+      exchange: DeliveryExchange.fromJson(json['exchange']),
+      payment: DeliveryPayment.fromJson(json['payment']),
     );
   }
 }

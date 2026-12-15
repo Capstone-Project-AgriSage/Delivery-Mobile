@@ -1,3 +1,4 @@
+import 'package:delivery_mobile/features/return_pickups/data/return_pickup_repository.dart';
 import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
@@ -13,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../support/delivery_fixtures.dart';
+import '../../support/return_pickup_fakes.dart';
 import '../../support/session_fakes.dart';
 
 void main() {
@@ -44,7 +46,7 @@ void main() {
     ];
   });
 
-  Future<GoRouter> pump(WidgetTester tester, {String start = '/', Widget? home}) async {
+  Future<GoRouter> pump(WidgetTester tester, {String start = '/', Widget? home, FakeReturnPickupRepository? pickups}) async {
     final router = GoRouter(
       initialLocation: start,
       routes: [
@@ -59,6 +61,8 @@ void main() {
       ProviderScope(
         overrides: [
           deliveryRepositoryProvider.overrideWithValue(repo),
+          // The return pickups card above the list (FLOW_4 §6a) reads its own repository.
+          returnPickupRepositoryProvider.overrideWithValue(pickups ?? FakeReturnPickupRepository()),
           deliveryClockProvider.overrideWithValue(() => clock),
           sessionUserIdProvider.overrideWith(() => TestUserId('u1')),
         ],
@@ -220,12 +224,60 @@ void main() {
       }
     });
 
-    testWidgets('says so when there is nothing to deliver', (tester) async {
+    // The goods to collect sit on the start page too, so they are not missed on the deliveries tab.
+    testWidgets('lists the goods to collect and counts them in the greeting', (tester) async {
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()}));
+
+      expect(find.byKey(const Key('return_pickups_card')), findsOneWidget);
+      expect(find.text('Hàng trả cần lấy (1)'), findsOneWidget);
+      expect(find.text('Bạn có 2 chuyến cần giao và 1 hàng trả cần lấy.'), findsOneWidget);
+    });
+
+    testWidgets('an exchange pickup is named in the card title', (tester) async {
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()..['kind'] = 'EXCHANGE'}));
+
+      expect(find.text('Hàng trả, đổi cần lấy (1)'), findsOneWidget);
+      expect(find.byKey(const Key('pickup_exchange_p-1')), findsOneWidget);
+    });
+
+    testWidgets('only goods to collect: the greeting says so', (tester) async {
+      repo.byStatus.clear();
+      repo.everyStatus = const [];
+      await pump(tester, pickups: FakeReturnPickupRepository({'p-1': pickupJson()}));
+
+      expect(find.text('Bạn có 1 hàng trả cần lấy.'), findsOneWidget);
+    });
+
+    testWidgets('says so when there is nothing to deliver, with no button to press', (tester) async {
       repo.byStatus.clear();
       repo.everyStatus = const [];
       await pump(tester);
 
       expect(find.text('Hiện chưa có chuyến nào cần giao.'), findsOneWidget);
+      expect(find.text('Xem chuyến cần giao'), findsNothing);
+    });
+
+    testWidgets("the top shows the date in Vietnam, not the phone's", (tester) async {
+      await pump(tester);
+
+      // 20:30 UTC on Thursday the 8th is 03:30 on Friday the 9th in Vietnam.
+      expect(find.text('Thứ Sáu, 09/10/2026'), findsOneWidget);
+    });
+
+    test('greets the driver as "tài xế", without repeating it when the name already ends in it', () {
+      expect(OverviewScreen.greeting('Lê Văn Tài'), 'Xin chào tài xế Lê Văn Tài');
+      expect(OverviewScreen.greeting('TEST-L2-10051924 Tài xế'), 'Xin chào tài xế TEST-L2-10051924');
+      expect(OverviewScreen.greeting(''), 'Xin chào tài xế');
+    });
+
+    testWidgets('the big button opens the trips to deliver', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Xem chuyến cần giao'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DL-0001'), findsOneWidget);
+      expect(find.text('DL-0002'), findsOneWidget);
     });
 
     testWidgets('a card opens the matching tab of the list', (tester) async {

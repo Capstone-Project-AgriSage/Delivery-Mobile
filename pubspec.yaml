@@ -38,6 +38,10 @@ dependencies:
   # The driver's position during a delivery (FLOW_2 §9a); same version as Farmer-Mobile
   geolocator: ^14.0.2
 
+  # The small map on the delivery slip (OpenStreetMap, no key); same versions as Farmer-Mobile
+  flutter_map: ^8.3.2
+  latlong2: ^0.10.1
+
   # Fonts (Inter + Be Vietnam Pro, like the web apps)
   google_fonts: ^6.2.1
 
