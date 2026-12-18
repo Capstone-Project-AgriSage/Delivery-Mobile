@@ -1,0 +1,21 @@
+<!-- Foreground of the Android adaptive icon: a delivery truck carrying the AgriSage leaf, on the orange of
+     res/values/ic_launcher_background.xml. The 108x108 canvas is Android's; keep the drawing within 33 units of the
+     centre so no launcher mask cuts it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <g transform="translate(0 -2)">
+    <!-- cargo box and cab -->
+    <rect x="27" y="38" width="35" height="29" rx="4" fill="#fff"/>
+    <path d="M64 47h8.5c1 0 1.9.45 2.5 1.2l5.2 6.8c.5.7.8 1.5.8 2.4V65a2 2 0 0 1-2 2H64Z" fill="#fff"/>
+    <path d="M67 51h4.9l4.5 6H67Z" fill="#E65100"/>
+    <!-- the leaf of assets/images/logo.svg -->
+    <g transform="translate(44.5 49.5) scale(0.48) translate(-32 -30)">
+      <path d="M32 12c-9 6-14 14-14 22 0 8 6 14 14 14s14-6 14-14c0-8-5-16-14-22Z" fill="#2E7D32"/>
+      <path d="M32 48V24M32 36c-4-1-7-4-8-8M32 32c4-1 7-4 8-8" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+    </g>
+    <!-- wheels -->
+    <circle cx="39" cy="67" r="7" fill="#fff" stroke="#E65100" stroke-width="2.5"/>
+    <circle cx="39" cy="67" r="2.6" fill="#E65100"/>
+    <circle cx="70" cy="67" r="7" fill="#fff" stroke="#E65100" stroke-width="2.5"/>
+    <circle cx="70" cy="67" r="2.6" fill="#E65100"/>
+  </g>
+</svg>

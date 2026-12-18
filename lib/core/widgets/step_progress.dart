@@ -22,12 +22,20 @@ class StepProgress extends StatelessWidget {
             Expanded(
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(child: _Line(visible: i > 0, done: i <= current)),
-                      _Dot(done: i < current, active: i == current),
-                      Expanded(child: _Line(visible: i < steps.length - 1, done: i < current)),
-                    ],
+                  // Every dot sits in the same 26 px slot, so the active (bigger) dot does not push its lines and label
+                  // lower than the others; the lines meet between columns and leave a small gap next to each dot.
+                  SizedBox(
+                    height: _Dot.slot,
+                    child: Row(
+                      children: [
+                        Expanded(child: _Line(visible: i > 0, done: i <= current, gapAtEnd: true)),
+                        SizedBox(
+                          width: _Dot.slot,
+                          child: Center(child: _Dot(done: i < current, active: i == current)),
+                        ),
+                        Expanded(child: _Line(visible: i < steps.length - 1, done: i < current, gapAtEnd: false)),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -54,9 +62,12 @@ class _Dot extends StatelessWidget {
   final bool done;
   final bool active;
 
+  /// Height and width every dot is centred in (the active dot's size).
+  static const slot = 26.0;
+
   @override
   Widget build(BuildContext context) {
-    final size = active ? 26.0 : 22.0;
+    final size = active ? slot : 22.0;
     return Container(
       width: size,
       height: size,
@@ -84,16 +95,19 @@ class _Dot extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.visible, required this.done});
+  const _Line({required this.visible, required this.done, required this.gapAtEnd});
 
   final bool visible;
   final bool done;
+
+  /// The gap goes on the side next to the dot: the end of a left line, the start of a right line.
+  final bool gapAtEnd;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 3,
-      margin: const EdgeInsets.symmetric(horizontal: 2),
+      margin: gapAtEnd ? const EdgeInsets.only(right: 4) : const EdgeInsets.only(left: 4),
       decoration: BoxDecoration(
         color: !visible ? Colors.transparent : (done ? AppColors.primary : AppColors.surfaceDim),
         borderRadius: BorderRadius.circular(2),
