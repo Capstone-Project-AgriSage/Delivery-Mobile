@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
@@ -8,6 +9,7 @@ import '../../../core/network/app_exception.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/action_button.dart';
 import '../../../core/widgets/section_card.dart';
+import '../../../router/app_router.dart';
 import '../data/delivery_attempt_logic.dart';
 import '../data/delivery_detail_models.dart';
 import '../data/delivery_labels.dart';
@@ -52,6 +54,10 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   /// One-trip exchange: who checked the old goods on the video call.
   String? _deciderId;
 
+  /// COD order: the cash collected at the door (typed on a partial delivery) and the driver's confirmation.
+  final _codAmount = TextEditingController();
+  bool _codConfirmed = false;
+
   bool get _refused => widget.outcome == AttemptOutcome.refused;
 
   bool get _needsPhoto => widget.outcome != AttemptOutcome.failed;
@@ -71,6 +77,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     _signature.dispose();
     _receiver.dispose();
     _note.dispose();
+    _codAmount.dispose();
     super.dispose();
   }
 
@@ -110,6 +117,9 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         hasSignature: !_signature.isEmpty,
         isExchange: delivery.exchange != null,
         deciderId: _deciderId,
+        codDue: delivery.payment?.collectsCash == true ? delivery.payment!.amountToCollect : 0,
+        codConfirmed: _codConfirmed,
+        codAmountText: _codAmount.text,
       );
 
   /// The cash the driver hands over with the goods and the words for it: the store's refund of an exchange at home.
@@ -138,7 +148,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   Future<void> _submit(Delivery delivery, List<CarriedLine> lines) async {
     final attempt = delivery.activeAttempt;
     final draft = _draft(delivery, lines);
-    if (attempt == null || !draft.isValid) return;
+    if (_busy || attempt == null || !draft.isValid) return;
 
     setState(() {
       _busy = true;
@@ -181,6 +191,22 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     }
   }
 
+  Future<void> _payCod(Delivery delivery) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final url = await ref.read(deliveryRepositoryProvider).createCodPayment(delivery.id);
+      final uri = Uri.tryParse(url);
+      if (uri == null || !['http', 'https'].contains(uri.scheme) || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        if (mounted) _say('Không mở được liên kết thanh toán.');
+      }
+    } on AppException catch (error) {
+      if (mounted) _say(error.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final detail = ref.watch(deliveryDetailProvider(widget.deliveryId));
@@ -204,6 +230,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     final partial = widget.outcome == AttemptOutcome.partial;
     final exchange = delivery.exchange;
     final cash = _cashDue(delivery);
+    final codPayment = !failed && delivery.payment?.collectsCash == true ? delivery.payment : null;
     var step = 0;
 
     if (_refused) return _refusedForm(delivery, exchange);
@@ -328,6 +355,30 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
             const SizedBox(height: 12),
           ],
         ],
+        if (codPayment != null) ...[
+          TextButton(
+            onPressed: _busy ? null : () => _payCod(delivery),
+            child: const Text('Khách chuyển khoản trực tiếp về cửa hàng (payOS)'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : () => ref.read(deliveryDetailProvider(widget.deliveryId).notifier).reload(),
+            child: const Text('Cập nhật kết quả thanh toán từ hệ thống'),
+          ),
+          SectionCard(
+            step: ++step,
+            title: 'Thu tiền COD',
+            child: _CodCollect(
+              payment: codPayment,
+              partial: partial,
+              amount: _codAmount,
+              confirmed: _codConfirmed,
+              enabled: !_busy,
+              onAmountChanged: () => setState(() {}),
+              onConfirmed: (value) => setState(() => _codConfirmed = value),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (widget.outcome != AttemptOutcome.full) ...[
           SectionCard(
             step: ++step,
@@ -366,7 +417,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Hàng chưa bị trừ kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
+                    'Hàng đã bàn giao cần giữ để giao lại hoặc kiểm nhận khi trả về kho. Phiếu chuyển sang "Chờ giao lại" và cửa hàng sẽ xuất phát lại khi hẹn được khách.',
                     style: AppTextStyles.bodySmall.copyWith(color: AppColors.textPrimary),
                   ),
                 ),
@@ -501,6 +552,14 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                       Expanded(
                         child: Text(draft.problem!, style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
                       ),
+                      // Everything was counted as delivered: that is a full delivery, one tap away.
+                      if (draft.deliversEverything)
+                        TextButton(
+                          key: const Key('switch-to-full'),
+                          onPressed: () =>
+                              context.pushReplacement(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+                          child: const Text('Chuyển sang Giao hết'),
+                        ),
                     ],
                   ),
                 ),
@@ -608,6 +667,87 @@ class _DeciderPicker extends StatelessWidget {
 }
 
 /// Which trip and which attempt this form ends, so the driver never closes the wrong one.
+/// COD: the cash to collect at the door, big, and the driver's word that it is in hand. The goods are handed over only
+/// after this is ticked. On a partial delivery the driver types the cash collected for the goods actually handed over.
+class _CodCollect extends StatelessWidget {
+  const _CodCollect({
+    required this.payment,
+    required this.partial,
+    required this.amount,
+    required this.confirmed,
+    required this.enabled,
+    required this.onAmountChanged,
+    required this.onConfirmed,
+  });
+
+  final DeliveryPayment payment;
+  final bool partial;
+  final TextEditingController amount;
+  final bool confirmed;
+  final bool enabled;
+  final VoidCallback onAmountChanged;
+  final ValueChanged<bool> onConfirmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final due = payment.amountToCollect;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: AppColors.statusWarningSurface, borderRadius: BorderRadius.circular(12)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(partial ? 'Cần thu tối đa (cả chuyến)' : 'Số tiền cần thu của khách',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+              const SizedBox(height: 2),
+              Text(
+                formatVnd(due),
+                key: const Key('cod_amount_due'),
+                style: AppTextStyles.bodyLarge.copyWith(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.statusWarning),
+              ),
+            ],
+          ),
+        ),
+        if (partial) ...[
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('cod_amount_input'),
+            controller: amount,
+            enabled: enabled,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => onAmountChanged(),
+            decoration: const InputDecoration(
+              labelText: 'Số tiền đã thu thực tế (đ) *',
+              hintText: 'Tiền của phần hàng đã giao',
+              prefixIcon: Icon(Icons.payments_outlined),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Chỉ thu tiền cho phần hàng đã giao. Cửa hàng sẽ đối chiếu; thu thiếu sẽ được ghi thành sự cố.',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+          ),
+        ],
+        Material(
+          type: MaterialType.transparency,
+          child: CheckboxListTile(
+            key: const Key('cod_confirmed'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: confirmed,
+            onChanged: enabled ? (value) => onConfirmed(value ?? false) : null,
+            title: Text(partial ? 'Tôi đã thu đủ số tiền trên bằng tiền mặt' : 'Tôi đã thu đủ ${formatVnd(due)} tiền mặt'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _TripBanner extends StatelessWidget {
   const _TripBanner({required this.delivery});
 

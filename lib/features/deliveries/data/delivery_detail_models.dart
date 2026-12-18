@@ -245,6 +245,69 @@ class CashRefund {
       : null;
 }
 
+/// The money side of a delivery (`DeliveryResponse.payment`). For a COD order, [amountToCollect] is the cash the driver
+/// must collect at the door for this trip; the other figures explain where it comes from.
+class DeliveryPayment {
+  const DeliveryPayment({
+    required this.settlementType,
+    required this.orderTotal,
+    required this.paidAmount,
+    required this.deliveryValue,
+    required this.amountToCollect,
+    required this.cashCollected,
+    required this.cashRemitted,
+    required this.reconciliationStatus,
+  });
+
+  /// FULL_PAYMENT, CREDIT or COD.
+  final String settlementType;
+  final double orderTotal;
+
+  /// Paid on the order so far (before and at the door).
+  final double paidAmount;
+
+  /// Value of the goods this trip carries.
+  final double deliveryValue;
+
+  /// Cash still to collect on this trip (0 when nothing is due).
+  final double amountToCollect;
+
+  /// Cash already collected on this trip.
+  final double cashCollected;
+
+  /// Of [cashCollected], what the driver has handed in to the store.
+  final double cashRemitted;
+
+  /// NOT_COLLECTED, PENDING_RECONCILIATION, PARTIALLY_RECONCILED or RECONCILED.
+  final String reconciliationStatus;
+
+  bool get isCod => settlementType == 'COD';
+
+  /// The driver must collect cash before handing the goods over.
+  bool get collectsCash => isCod && amountToCollect > 0;
+
+  String get reconciliationLabel => switch (reconciliationStatus) {
+        'NOT_COLLECTED' => 'Chưa thu',
+        'PENDING_RECONCILIATION' => 'Đã thu, chưa nộp về cửa hàng',
+        'PARTIALLY_RECONCILED' => 'Đã nộp một phần',
+        'RECONCILED' => 'Đã đối soát',
+        _ => reconciliationStatus,
+      };
+
+  static DeliveryPayment? fromJson(Object? json) => json is Map<String, dynamic>
+      ? DeliveryPayment(
+          settlementType: asString(json['settlementType']),
+          orderTotal: asDouble(json['orderTotal']),
+          paidAmount: asDouble(json['paidAmount']),
+          deliveryValue: asDouble(json['deliveryValue']),
+          amountToCollect: asDouble(json['amountToCollect']),
+          cashCollected: asDouble(json['cashCollected']),
+          cashRemitted: asDouble(json['cashRemitted']),
+          reconciliationStatus: asStringOrNull(json['codReconciliationStatus']) ?? 'NOT_COLLECTED',
+        )
+      : null;
+}
+
 /// One old item the driver takes back on a one-trip exchange at home, in the packs the Farmer bought.
 class ExchangeOldItem {
   const ExchangeOldItem({required this.productName, required this.packagingName, required this.quantity});
@@ -324,7 +387,11 @@ class Delivery {
     this.cancelReason,
     this.cashRefund,
     this.exchange,
+    this.payment,
   });
+
+  /// How the order is paid and, for COD, the cash to collect on this trip. Null from an older server.
+  final DeliveryPayment? payment;
 
   /// Set for the replacement of a one-trip exchange at home; null for any other delivery.
   final DeliveryExchange? exchange;
@@ -375,6 +442,7 @@ class Delivery {
       attempts: _list(json['attempts'], DeliveryAttempt.fromJson),
       cashRefund: CashRefund.fromJson(json['cashRefund']),
       exchange: DeliveryExchange.fromJson(json['exchange']),
+      payment: DeliveryPayment.fromJson(json['payment']),
     );
   }
 }

@@ -67,6 +67,16 @@ List<CarriedLine> carriedLines(Delivery delivery) {
 
 int _atLeastOne(int value) => value < 1 ? 1 : value;
 
+/// Whole packs the running attempt carries over all its lines.
+int carriedPacks(List<CarriedLine> lines) => lines.fold(0, (sum, line) => sum + line.maxPacks);
+
+/// A part can only be delivered when the trip carries more than one pack: with one pack (or none) the driver either
+/// hands it over or does not.
+bool canDeliverPart(List<CarriedLine> lines) => carriedPacks(lines) > 1;
+
+/// What [AttemptDraft.problem] says when a "partial" delivery hands over everything the trip carries.
+const deliveredEverythingProblem = 'Đã giao đủ thì chọn Giao hết.';
+
 /// What the driver reports at the end of an attempt.
 enum AttemptOutcome {
   full('Giao thành công toàn bộ'),
@@ -110,9 +120,13 @@ class CompleteAttemptRequest {
     this.cashHandedOver,
     this.signatureImageUrl,
     this.exchangeDecidedBy,
+    this.codCashCollected,
   });
 
   final List<DeliveredItem> items;
+
+  /// COD order: the cash the driver collected at the door on this attempt.
+  final double? codCashCollected;
 
   /// One-trip exchange: the store owner or sales staff member who checked the old goods on the video call.
   final String? exchangeDecidedBy;
@@ -134,6 +148,7 @@ class CompleteAttemptRequest {
         if (cashHandedOver != null) 'cashHandedOver': cashHandedOver,
         if (signatureImageUrl != null) 'signatureImageUrl': signatureImageUrl,
         if (exchangeDecidedBy != null) 'exchangeDecidedBy': exchangeDecidedBy,
+        if (codCashCollected != null) 'codCashCollected': codCashCollected,
       };
 }
 
@@ -156,7 +171,31 @@ class AttemptDraft {
     this.hasSignature = false,
     this.isExchange = false,
     this.deciderId,
+    this.codDue = 0,
+    this.codConfirmed = false,
+    this.codAmountText = '',
   });
+
+  /// COD order: the cash still to collect on this trip (`payment.amountToCollect`); 0 when nothing is to collect.
+  final double codDue;
+
+  /// The driver ticked that the cash is in hand.
+  final bool codConfirmed;
+
+  /// Partial delivery of a COD order: the cash the driver typed (đồng). A full delivery collects exactly [codDue].
+  final String codAmountText;
+
+  /// Cash is collected with this form: a COD order and goods are handed over.
+  bool get collectsCod =>
+      codDue > 0 && (outcome == AttemptOutcome.full || outcome == AttemptOutcome.partial) && items.isNotEmpty;
+
+  /// The cash this form reports as collected: all of [codDue] on a full delivery, what was typed on a partial one.
+  double? get codAmount {
+    if (!collectsCod) return null;
+    if (outcome == AttemptOutcome.full) return codDue;
+    final digits = codAmountText.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.isEmpty ? null : double.parse(digits);
+  }
 
   /// The delivery of a one-trip exchange at home: all the new goods or none, and the staff member who checked the old
   /// goods on the video call is named for both outcomes.
@@ -209,6 +248,11 @@ class AttemptDraft {
     return entered > line.maxPacks ? line.maxPacks : entered;
   }
 
+  /// A partial delivery whose counts add up to everything the trip carries: that is a full delivery (the server records
+  /// it as one), so the form asks for [AttemptOutcome.full] instead.
+  bool get deliversEverything =>
+      outcome == AttemptOutcome.partial && lines.isNotEmpty && lines.every((line) => _clampPacks(line) >= line.maxPacks);
+
   /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
   String? get problem {
     if (outcome == AttemptOutcome.refused) {
@@ -225,12 +269,20 @@ class AttemptDraft {
     if (items.isEmpty) {
       return outcome == AttemptOutcome.partial ? 'Nhập số lượng đã giao.' : 'Lần giao này không mang hàng nào.';
     }
+    // A part means something stays behind: at least one pack is not delivered on this trip.
+    if (deliversEverything) return deliveredEverythingProblem;
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
     if (!hasPhoto) return 'Chụp ảnh bằng chứng giao hàng.';
     if (_needsDecider && _blank(deciderId)) return 'Chọn người đã kiểm tra hàng cũ qua video.';
     if (outcome == AttemptOutcome.partial && _blank(failureReasonCode)) return 'Chọn lý do cho phần chưa giao.';
     if (handsOverCash && !cashHandedOver) return 'Xác nhận đã đưa tiền hoàn cho khách.';
     if (handsOverCash && !hasSignature) return 'Lấy chữ ký người nhận tiền.';
+    if (collectsCod) {
+      final amount = codAmount;
+      if (amount == null || amount <= 0) return 'Nhập số tiền COD đã thu.';
+      if (amount > codDue) return 'Số tiền COD không được vượt quá số cần thu.';
+      if (!codConfirmed) return 'Xác nhận đã thu đủ tiền COD trước khi giao hàng.';
+    }
     return null;
   }
 
@@ -253,6 +305,7 @@ class AttemptDraft {
       cashHandedOver: handsOverCash ? true : null,
       signatureImageUrl: handsOverCash ? signatureImageUrl : null,
       exchangeDecidedBy: _needsDecider ? deciderId : null,
+      codCashCollected: codAmount,
     );
   }
 }

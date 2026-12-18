@@ -85,6 +85,39 @@ Delivery runningDelivery() {
   );
 }
 
+/// [runningDelivery] whose running attempt carries only [carried] base units per allocation id.
+Delivery runningDeliveryCarrying(Map<String, int> carried) {
+  final delivery = runningDelivery();
+  final attempt = delivery.attempts.single;
+  return Delivery(
+    id: delivery.id,
+    deliveryNumber: delivery.deliveryNumber,
+    orderId: delivery.orderId,
+    orderNumber: delivery.orderNumber,
+    status: delivery.status,
+    address: delivery.address,
+    items: delivery.items,
+    attempts: [
+      DeliveryAttempt(
+        id: attempt.id,
+        attemptNumber: attempt.attemptNumber,
+        status: attempt.status,
+        items: [
+          for (final item in attempt.items)
+            if (carried.containsKey(item.allocationId))
+              DeliveryAttemptItem(
+                allocationId: item.allocationId,
+                lotNumber: item.lotNumber,
+                attemptedBaseQuantity: carried[item.allocationId]!,
+                deliveredBaseQuantity: 0,
+                failedBaseQuantity: 0,
+              ),
+        ],
+      ),
+    ],
+  );
+}
+
 AttemptDraft draft(
   AttemptOutcome outcome, {
   Map<String, int> packs = const {},
@@ -92,6 +125,9 @@ AttemptDraft draft(
   bool photo = false,
   String? reason,
   String note = '',
+  double codDue = 0,
+  bool codConfirmed = false,
+  String codAmount = '',
 }) =>
     AttemptDraft(
       outcome: outcome,
@@ -101,6 +137,9 @@ AttemptDraft draft(
       hasPhoto: photo,
       failureReasonCode: reason,
       note: note,
+      codDue: codDue,
+      codConfirmed: codConfirmed,
+      codAmountText: codAmount,
     );
 
 void main() {
@@ -246,6 +285,98 @@ void main() {
 
       expect(request.failureReasonCode, 'WEATHER');
       expect(request.items.single.deliveredBaseQuantity, 50);
+    });
+
+    test('counting every pack carried is a full delivery, not a part, and cannot be sent', () {
+      final everything = draft(AttemptOutcome.partial,
+          packs: {'l-npk': 2, 'l-pest': 5}, receiver: 'An', photo: true, reason: 'CUSTOMER_ABSENT');
+
+      expect(everything.deliversEverything, isTrue);
+      expect(everything.problem, deliveredEverythingProblem);
+      expect(everything.problem, 'Đã giao đủ thì chọn Giao hết.');
+      expect(everything.isValid, isFalse);
+      expect(() => everything.toRequest(proofImageUrl: 'u'), throwsStateError);
+    });
+
+    test('says so before asking for the receiver or the reason', () {
+      expect(draft(AttemptOutcome.partial, packs: {'l-npk': 2, 'l-pest': 5}).problem, deliveredEverythingProblem);
+    });
+
+    test('counts above what was carried are clamped, so they also add up to everything', () {
+      expect(draft(AttemptOutcome.partial, packs: {'l-npk': 99, 'l-pest': 99}).problem, deliveredEverythingProblem);
+    });
+
+    test('one pack left behind on any line is a part', () {
+      expect(draft(AttemptOutcome.partial, packs: {'l-npk': 2, 'l-pest': 4}).deliversEverything, isFalse);
+      expect(draft(AttemptOutcome.partial, packs: {'l-npk': 1, 'l-pest': 5}).deliversEverything, isFalse);
+      expect(
+        draft(AttemptOutcome.partial, packs: {'l-npk': 2, 'l-pest': 4}, receiver: 'An', photo: true, reason: 'WEATHER').problem,
+        isNull,
+      );
+    });
+
+    test('only a partial delivery can deliver everything by mistake', () {
+      expect(draft(AttemptOutcome.full).deliversEverything, isFalse);
+      expect(draft(AttemptOutcome.failed, packs: {'l-npk': 2, 'l-pest': 5}).deliversEverything, isFalse);
+      expect(const AttemptDraft(outcome: AttemptOutcome.partial, lines: []).deliversEverything, isFalse);
+    });
+
+    test('a trip carrying a single pack has nothing to split', () {
+      final lines = carriedLines(runningDeliveryCarrying({'a-npk': 50}));
+      final draft = AttemptDraft(outcome: AttemptOutcome.partial, lines: lines, packs: const {'l-npk': 1});
+
+      expect(draft.problem, deliveredEverythingProblem);
+      expect(AttemptDraft(outcome: AttemptOutcome.partial, lines: lines).problem, 'Nhập số lượng đã giao.');
+    });
+  });
+
+  group('canDeliverPart', () {
+    test('needs more than one pack over all the lines of the trip', () {
+      expect(carriedPacks(carriedLines(runningDelivery())), 7);
+      expect(canDeliverPart(carriedLines(runningDelivery())), isTrue);
+      expect(canDeliverPart(carriedLines(runningDeliveryCarrying({'a-npk': 50}))), isFalse, reason: 'one bag');
+      expect(canDeliverPart(carriedLines(runningDeliveryCarrying({'a-t1': 20}))), isFalse, reason: 'one box');
+      expect(canDeliverPart(carriedLines(runningDeliveryCarrying({'a-npk': 50, 'a-t1': 20}))), isTrue, reason: 'two lines');
+      expect(canDeliverPart(carriedLines(runningDeliveryCarrying({'a-t1': 20, 'a-t2': 20}))), isTrue, reason: 'two lots');
+      expect(canDeliverPart(const []), isFalse);
+    });
+  });
+
+  group('AttemptDraft: COD', () {
+    test('a full delivery is held until the driver confirms the whole amount is collected', () {
+      final unconfirmed = draft(AttemptOutcome.full, receiver: 'An', photo: true, codDue: 1250000);
+      expect(unconfirmed.problem, 'Xác nhận đã thu đủ tiền COD trước khi giao hàng.');
+
+      final request = draft(AttemptOutcome.full, receiver: 'An', photo: true, codDue: 1250000, codConfirmed: true)
+          .toRequest(proofImageUrl: 'https://files.example/p.jpg');
+      expect(request.toJson()['codCashCollected'], 1250000);
+    });
+
+    test('a partial delivery needs the amount collected, within what is due, then the confirmation', () {
+      AttemptDraft partial({String amount = '', bool confirmed = false}) => draft(AttemptOutcome.partial,
+          packs: {'l-npk': 1}, receiver: 'An', photo: true, reason: 'WEATHER', codDue: 500000, codAmount: amount, codConfirmed: confirmed);
+
+      expect(partial().problem, 'Nhập số tiền COD đã thu.');
+      expect(partial(amount: '600.000').problem, 'Số tiền COD không được vượt quá số cần thu.');
+      expect(partial(amount: '200.000').problem, 'Xác nhận đã thu đủ tiền COD trước khi giao hàng.');
+      expect(partial(amount: '200.000', confirmed: true).toRequest(proofImageUrl: 'u').codCashCollected, 200000);
+    });
+
+    test('a failed trip or an order that is not COD collects nothing', () {
+      expect(draft(AttemptOutcome.failed, reason: 'CUSTOMER_ABSENT', codDue: 500000).toRequest().toJson().containsKey('codCashCollected'),
+          isFalse);
+      expect(draft(AttemptOutcome.full, receiver: 'An', photo: true).toRequest(proofImageUrl: 'u').toJson().containsKey('codCashCollected'),
+          isFalse);
+    });
+
+    test('the payment of a delivery reads the COD figures', () {
+      final payment = DeliveryPayment.fromJson({
+        'settlementType': 'COD', 'orderTotal': 1250000, 'paidAmount': 0, 'deliveryValue': 1250000,
+        'amountToCollect': 1250000, 'cashCollected': 0, 'cashRemitted': 0, 'codReconciliationStatus': 'NOT_COLLECTED',
+      })!;
+      expect(payment.collectsCash, isTrue);
+      expect(payment.reconciliationLabel, 'Chưa thu');
+      expect(DeliveryPayment.fromJson({'settlementType': 'FULL_PAYMENT', 'amountToCollect': 0})!.collectsCash, isFalse);
     });
   });
 

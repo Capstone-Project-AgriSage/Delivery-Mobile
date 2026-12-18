@@ -51,6 +51,9 @@ Map<String, dynamic> deliveryListItemJson({String status = 'OUT_FOR_DELIVERY'}) 
 
 /// A repository that answers from a table of deliveries per status and records every call.
 class FakeDeliveryRepository implements DeliveryRepository {
+  @override
+  Future<String> createCodPayment(String id) async => 'https://example.test/pay';
+
   FakeDeliveryRepository([Map<String, List<DeliveryListItem>>? byStatus]) : byStatus = byStatus ?? {};
 
   /// The deliveries the "server" has for each status.
