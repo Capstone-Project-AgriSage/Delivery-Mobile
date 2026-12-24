@@ -110,15 +110,25 @@ bool canDeliverPart(List<CarriedLine> lines) =>
     hasReportedGoods(lines) ? deliverablePacks(lines) > 0 : carriedPacks(lines) > 1;
 
 /// The cash to collect for a partial delivery: what is due for the trip less the value of the goods that stay behind.
-/// The server sends the value of the whole trip and no price per line, so this is only known for a delivery of a single
-/// line; null otherwise, and the driver works it out from the order.
-double? codForDelivered(Delivery delivery, int deliveredBaseQuantity) {
+/// [deliveredByLine] is the base quantity handed over per line id; a line left out stays behind whole.
+/// An older server sends no price per line: the value of the trip is then enough for a delivery of a single line, and
+/// with several lines this is null and the driver works it out from the order.
+double? codForDelivered(Delivery delivery, Map<String, int> deliveredByLine) {
   final payment = delivery.payment;
-  if (payment == null || !payment.collectsCash || delivery.items.length != 1) return null;
-  final line = delivery.items.single;
-  final whole = line.deliveredBaseQuantity + line.remainingBaseQuantity;
-  if (whole <= 0) return null;
-  final staying = payment.deliveryValue * (line.remainingBaseQuantity - deliveredBaseQuantity) / whole;
+  if (payment == null || !payment.collectsCash || delivery.items.isEmpty) return null;
+
+  var staying = 0.0;
+  for (final line in delivery.items) {
+    final double basePrice;
+    if (line.unitPrice case final price?) {
+      basePrice = price / _atLeastOne(line.conversionToBase);
+    } else {
+      final whole = line.deliveredBaseQuantity + line.remainingBaseQuantity;
+      if (delivery.items.length != 1 || whole <= 0) return null;
+      basePrice = payment.deliveryValue / whole;
+    }
+    staying += basePrice * (line.remainingBaseQuantity - (deliveredByLine[line.id] ?? 0));
+  }
   final due = payment.amountToCollect - staying;
   return due <= 0 ? 0 : due.roundToDouble();
 }
