@@ -580,6 +580,21 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                         ),
                     ],
                   ),
+                )
+              // The bar keeps its height when the form becomes complete: with a signature that happens on the first
+              // stroke, and a bar that shrinks would move the pad under the finger.
+              else if (draft.handsOverCash)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.check_circle_outline, size: 16, color: AppColors.primary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text('Đã đủ thông tin.', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
+                      ),
+                    ],
+                  ),
                 ),
               SizedBox(
                 width: double.infinity,

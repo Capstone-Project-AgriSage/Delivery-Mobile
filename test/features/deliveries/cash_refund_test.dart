@@ -185,9 +185,15 @@ void main() {
 
       await tester.scrollUntilVisible(find.byKey(const Key('signature_pad')), 150, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
-      await tester.drag(find.byKey(const Key('signature_pad')), const Offset(140, 30));
+      // At the end of the form (dragged by its margin, not by the pad), where a bar changing height would move the page.
+      await tester.dragFrom(const Offset(4, 600), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(enabled(tester), isFalse);
+      final pad = tester.getRect(find.byKey(const Key('signature_pad')));
+      await tester.drag(find.byKey(const Key('signature_pad')), const Offset(30, -60));
       await tester.pumpAndSettle();
       expect(enabled(tester), isTrue);
+      expect(tester.getRect(find.byKey(const Key('signature_pad'))), pad, reason: 'the pad stays under the finger');
 
       await tester.tap(submit());
       await tester.pumpAndSettle();
