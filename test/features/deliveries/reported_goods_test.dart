@@ -83,6 +83,49 @@ Delivery twoPacks({
       ],
     );
 
+/// Two products on one slip: 2 boxes of 10 packs at 100.000 đ a box, and 3 bottles at 45.000 đ; 335.000 đ in all.
+Delivery twoLines({double due = 335000, bool priced = true}) {
+  DeliveryLine line(String n, String name, int quantity, int base, double price) => DeliveryLine.fromJson({
+        'id': 'l-$n',
+        'orderItemId': 'oi-$n',
+        'productName': name,
+        'packagingName': 'Quy cách $n',
+        if (priced) 'unitPrice': price,
+        'plannedQuantity': quantity,
+        'plannedBaseQuantity': base,
+        'deliveredBaseQuantity': 0,
+        'remainingBaseQuantity': base,
+        'status': 'PENDING',
+        'allocations': [
+          {'id': 'a-$n', 'inventoryLotId': 'lot-$n', 'lotNumber': 'L$n', 'allocatedBaseQuantity': base, 'status': 'ALLOCATED'},
+        ],
+      });
+  DeliveryAttemptItem carried(String n, int base) => DeliveryAttemptItem(
+      allocationId: 'a-$n', lotNumber: 'L$n', attemptedBaseQuantity: base, deliveredBaseQuantity: 0, failedBaseQuantity: 0);
+  return Delivery(
+    id: 'd-1',
+    deliveryNumber: 'DL-1',
+    orderId: 'o-1',
+    orderNumber: 'OD-1',
+    status: DeliveryStatus.outForDelivery,
+    address: const DeliveryAddress(recipientName: 'Trần Văn Tài'),
+    payment: DeliveryPayment(
+      settlementType: 'COD',
+      orderTotal: 335000,
+      paidAmount: 335000 - due,
+      deliveryValue: 335000,
+      amountToCollect: due,
+      cashCollected: 0,
+      cashRemitted: 0,
+      reconciliationStatus: 'NOT_COLLECTED',
+    ),
+    items: [line('1', 'Acrobat MZ', 2, 20, 100000), line('2', 'Anvil 5SC', 3, 3, 45000)],
+    attempts: [
+      DeliveryAttempt(id: 'att-1', attemptNumber: 1, status: AttemptStatus.inProgress, items: [carried('1', 20), carried('2', 3)]),
+    ],
+  );
+}
+
 DeliveryIncident incident(int? quantity, {String? lot = 'a-1', String status = IncidentStatus.open}) => DeliveryIncident(
     id: 'i-1', incidentType: 'DAMAGED', description: 'Ẩm hộp', status: status, allocationId: lot, affectedBaseQuantity: quantity);
 
@@ -138,16 +181,29 @@ void main() {
 
   group('the cash of a partial delivery', () {
     test('is the value of the goods handed over', () {
-      expect(codForDelivered(twoPacks(), 1), 43000);
-      expect(codForDelivered(twoPacks(), 2), 86000);
-      expect(codForDelivered(twoPacks(), 0), 0);
+      expect(codForDelivered(twoPacks(), {'l-1': 1}), 43000);
+      expect(codForDelivered(twoPacks(), {'l-1': 2}), 86000);
+      expect(codForDelivered(twoPacks(), {'l-1': 0}), 0);
     });
 
     test('counts what was paid before, and what an earlier trip delivered', () {
-      expect(codForDelivered(twoPacks(due: 50000), 1), 7000, reason: '36.000 prepaid');
-      expect(codForDelivered(twoPacks(due: 30000), 1), 0, reason: 'already covered');
+      expect(codForDelivered(twoPacks(due: 50000), {'l-1': 1}), 7000, reason: '36.000 prepaid');
+      expect(codForDelivered(twoPacks(due: 30000), {'l-1': 1}), 0, reason: 'already covered');
       // 3 packs, 129.000 đ; one delivered and paid on an earlier trip, 86.000 đ still due.
-      expect(codForDelivered(twoPacks(packs: 3, delivered: 1, value: 129000), 1), 43000);
+      expect(codForDelivered(twoPacks(packs: 3, delivered: 1, value: 129000), {'l-1': 1}), 43000);
+    });
+
+    test('adds up the lines of a slip by their own prices', () {
+      expect(codForDelivered(twoLines(), const {'l-1': 10, 'l-2': 2}), 190000, reason: '1 box and 2 bottles');
+      expect(codForDelivered(twoLines(), const {'l-2': 1}), 45000, reason: 'the boxes stay behind');
+      expect(codForDelivered(twoLines(), const {'l-1': 20, 'l-2': 3}), 335000);
+      expect(codForDelivered(twoLines(), const {}), 0);
+      expect(codForDelivered(twoLines(due: 235000), const {'l-1': 10, 'l-2': 2}), 90000, reason: '100.000 prepaid');
+      expect(codForDelivered(twoLines(due: 235000), const {'l-2': 1}), 0, reason: 'already covered');
+    });
+
+    test('is not guessed for several lines when an older server sends no prices', () {
+      expect(codForDelivered(twoLines(priced: false), const {'l-2': 1}), isNull);
     });
 
     test('caps the amount typed, and asks for none when nothing is due', () {
@@ -217,6 +273,34 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const Key('cod_amount_due'))).data, contains('43.000'));
       expect(tester.widget<TextField>(find.byKey(const Key('cod_amount_input'))).controller!.text, '43000');
       expect(find.textContaining('Tôi đã thu 43.000'), findsOneWidget);
+    });
+
+    testWidgets('a slip of two products fills in the cash of what was counted, also when one goes back to none', (tester) async {
+      await pump(tester, twoLines());
+      await tester.tap(find.text('Một phần'));
+      await tester.pumpAndSettle();
+      final list = find.byType(Scrollable).first;
+      Future<void> press(String key) async {
+        await tester.scrollUntilVisible(find.byKey(ValueKey(key)), -150, scrollable: list);
+        await tester.ensureVisible(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+      }
+
+      Future<String> amount() async {
+        await tester.scrollUntilVisible(find.byKey(const Key('cod_confirmed')), 150, scrollable: list);
+        await tester.pumpAndSettle();
+        return tester.widget<TextField>(find.byKey(const Key('cod_amount_input'))).controller!.text;
+      }
+
+      await press('plus-l-1');
+      await press('plus-l-2');
+      expect(await amount(), '145000');
+      await press('minus-l-1');
+      expect(await amount(), '45000');
+      await press('minus-l-2');
+      expect(await amount(), '');
     });
 
     testWidgets('an amount typed by the driver is kept, and a new quantity asks for the confirmation again', (tester) async {

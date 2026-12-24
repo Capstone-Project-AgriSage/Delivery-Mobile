@@ -116,6 +116,7 @@ class DeliveryLine {
     required this.status,
     required this.allocations,
     this.sku,
+    this.unitPrice,
   });
 
   final String id;
@@ -123,6 +124,9 @@ class DeliveryLine {
   final String? sku;
   final String productName;
   final String packagingName;
+
+  /// Price of one [packagingName] on the order; null from a server that does not send it yet.
+  final double? unitPrice;
   final int plannedQuantity;
   final int plannedBaseQuantity;
   final int deliveredBaseQuantity;
@@ -145,6 +149,7 @@ class DeliveryLine {
         sku: asStringOrNull(json['sku']),
         productName: asString(json['productName']),
         packagingName: asString(json['packagingName']),
+        unitPrice: asDoubleOrNull(json['unitPrice']),
         plannedQuantity: asInt(json['plannedQuantity']),
         plannedBaseQuantity: asInt(json['plannedBaseQuantity']),
         deliveredBaseQuantity: asInt(json['deliveredBaseQuantity']),

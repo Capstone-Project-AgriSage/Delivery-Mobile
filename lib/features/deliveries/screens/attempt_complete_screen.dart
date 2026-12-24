@@ -110,14 +110,14 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
   /// The cash due for the packs counted so far on a partial delivery; null when it cannot be worked out.
   double? _codExpected(Delivery delivery, List<CarriedLine> lines) => widget.outcome != AttemptOutcome.partial
       ? null
-      : codForDelivered(delivery, lines.fold(0, (sum, line) => sum + (_packs[line.line.id] ?? 0) * line.conversion));
+      : codForDelivered(delivery, {for (final line in lines) line.line.id: (_packs[line.line.id] ?? 0) * line.conversion});
 
   void _setPacks(Delivery delivery, List<CarriedLine> lines, String lineId, int value) => setState(() {
         _packs[lineId] = value;
         // Another quantity is another amount: the driver confirms the cash again.
         _codConfirmed = false;
         final expected = _codExpected(delivery, lines);
-        if (expected != null && !_codTyped) _codAmount.text = value > 0 && expected > 0 ? expected.toStringAsFixed(0) : '';
+        if (expected != null && !_codTyped) _codAmount.text = expected > 0 ? expected.toStringAsFixed(0) : '';
       });
 
   AttemptDraft _draft(Delivery delivery, List<CarriedLine> lines) => AttemptDraft(
