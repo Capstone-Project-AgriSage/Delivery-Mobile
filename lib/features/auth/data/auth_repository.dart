@@ -8,15 +8,17 @@ import '../../../core/utils/json_utils.dart';
 
 /// What `POST /api/auth/login` answers.
 class AuthResult {
-  const AuthResult({required this.accessToken, required this.expiresAt, required this.user});
+  const AuthResult({required this.accessToken, required this.expiresAt, required this.user, this.refreshToken});
 
   final String accessToken;
   final DateTime expiresAt;
+  final String? refreshToken;
   final SessionUser user;
 
   factory AuthResult.fromJson(Map<String, dynamic> json) => AuthResult(
         accessToken: asString(json['accessToken']),
         expiresAt: asDateTime(json['expiresAt']) ?? DateTime.now().toUtc(),
+        refreshToken: asStringOrNull(json['refreshToken']),
         user: SessionUser.fromJson(json['user'] is Map<String, dynamic> ? json['user'] as Map<String, dynamic> : {}),
       );
 }

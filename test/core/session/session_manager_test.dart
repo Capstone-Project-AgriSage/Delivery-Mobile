@@ -44,6 +44,17 @@ void main() {
     expect(session.token, isNull);
   });
 
+  test('a stored token that has expired but can be renewed is held', () async {
+    final store = InMemoryTokenStore(
+      StoredSession(accessToken: 't', expiresAt: now.subtract(const Duration(hours: 9)), refreshToken: 'r'),
+    );
+    final session = manager(store);
+    await session.restore();
+    expect(session.hasStoredToken, isTrue);
+    expect(session.refreshToken, 'r');
+    expect(store.stored, isNotNull);
+  });
+
   test('a token is treated as expired 30 seconds early', () async {
     final session = manager(InMemoryTokenStore());
     await session.signIn(accessToken: 't', expiresAt: now.add(const Duration(seconds: 31)), user: _user);
