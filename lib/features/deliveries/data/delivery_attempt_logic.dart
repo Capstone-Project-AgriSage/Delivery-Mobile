@@ -6,11 +6,21 @@ import 'delivery_detail_models.dart';
 
 /// One lot of a line that the running attempt carries.
 class CarriedAllocation {
-  const CarriedAllocation({required this.allocationId, required this.attemptedBaseQuantity, this.lotNumber});
+  const CarriedAllocation({
+    required this.allocationId,
+    required this.attemptedBaseQuantity,
+    this.lotNumber,
+    this.reportedBaseQuantity = 0,
+  });
 
   final String allocationId;
   final String? lotNumber;
   final int attemptedBaseQuantity;
+
+  /// Of [attemptedBaseQuantity], what an open incident reports as damaged: the server refuses to hand it over.
+  final int reportedBaseQuantity;
+
+  int get deliverableBaseQuantity => attemptedBaseQuantity - reportedBaseQuantity;
 }
 
 /// A product line of the delivery as the running attempt carries it, split over the lots in their listed order.
@@ -25,15 +35,21 @@ class CarriedLine {
 
   int get attemptedBaseQuantity => allocations.fold(0, (sum, a) => sum + a.attemptedBaseQuantity);
 
+  int get reportedBaseQuantity => allocations.fold(0, (sum, a) => sum + a.reportedBaseQuantity);
+
   /// Whole packs the driver carries for this line.
   int get maxPacks => attemptedBaseQuantity ~/ conversion;
 
-  /// Spreads a delivered base quantity over the lots in their listed order, never more than a lot carries.
+  /// Whole packs that can still be handed over: what is carried less what was reported damaged.
+  int get deliverablePacks => (attemptedBaseQuantity - reportedBaseQuantity) ~/ conversion;
+
+  /// Spreads a delivered base quantity over the lots in their listed order, never more than a lot can
+  /// still hand over.
   List<DeliveredItem> spread(int baseQuantity) {
     var left = baseQuantity;
     final result = <DeliveredItem>[];
     for (final allocation in allocations) {
-      final quantity = left < allocation.attemptedBaseQuantity ? left : allocation.attemptedBaseQuantity;
+      final quantity = left < allocation.deliverableBaseQuantity ? left : allocation.deliverableBaseQuantity;
       left -= quantity;
       result.add(DeliveredItem(allocationId: allocation.allocationId, deliveredBaseQuantity: quantity));
     }
@@ -42,20 +58,22 @@ class CarriedLine {
 }
 
 /// The lines the running attempt carries (empty when no attempt is running). A line with nothing on this trip is left out.
-List<CarriedLine> carriedLines(Delivery delivery) {
+/// Goods named by an open incident of [incidents] are carried but cannot be handed over (the server's rule).
+List<CarriedLine> carriedLines(Delivery delivery, [List<DeliveryIncident> incidents = const []]) {
   final attempt = delivery.activeAttempt;
   if (attempt == null) return const [];
 
   final lines = <CarriedLine>[];
   for (final line in delivery.items) {
-    final ids = line.allocations.map((a) => a.id).toSet();
+    final byId = {for (final a in line.allocations) a.id: a};
     final allocations = [
       for (final item in attempt.items)
-        if (ids.contains(item.allocationId) && item.attemptedBaseQuantity > 0)
+        if (byId.containsKey(item.allocationId) && item.attemptedBaseQuantity > 0)
           CarriedAllocation(
             allocationId: item.allocationId,
             lotNumber: item.lotNumber,
             attemptedBaseQuantity: item.attemptedBaseQuantity,
+            reportedBaseQuantity: _reported(byId[item.allocationId]!, item.attemptedBaseQuantity, incidents),
           ),
     ];
     if (allocations.isEmpty) continue;
@@ -65,14 +83,49 @@ List<CarriedLine> carriedLines(Delivery delivery) {
   return lines;
 }
 
+/// How much of the [attempted] quantity of a lot must stay behind: the server allows at most what is undelivered less
+/// what its open incidents report.
+int _reported(DeliveryAllocation allocation, int attempted, List<DeliveryIncident> incidents) {
+  final reported = incidents
+      .where((i) => i.isOpen && i.allocationId == allocation.id)
+      .fold(0, (sum, i) => sum + (i.affectedBaseQuantity ?? 0));
+  if (reported <= 0) return 0;
+  return (attempted - (allocation.openBaseQuantity - reported)).clamp(0, attempted);
+}
+
 int _atLeastOne(int value) => value < 1 ? 1 : value;
 
 /// Whole packs the running attempt carries over all its lines.
 int carriedPacks(List<CarriedLine> lines) => lines.fold(0, (sum, line) => sum + line.maxPacks);
 
+/// Whole packs that can still be handed over, over all the lines.
+int deliverablePacks(List<CarriedLine> lines) => lines.fold(0, (sum, line) => sum + line.deliverablePacks);
+
+/// Some of the goods on this trip were reported damaged: "everything" can no longer be delivered.
+bool hasReportedGoods(List<CarriedLine> lines) => lines.any((line) => line.reportedBaseQuantity > 0);
+
 /// A part can only be delivered when the trip carries more than one pack: with one pack (or none) the driver either
-/// hands it over or does not.
-bool canDeliverPart(List<CarriedLine> lines) => carriedPacks(lines) > 1;
+/// hands it over or does not. After a damage report, whatever sound packs are left are a part.
+bool canDeliverPart(List<CarriedLine> lines) =>
+    hasReportedGoods(lines) ? deliverablePacks(lines) > 0 : carriedPacks(lines) > 1;
+
+/// The cash to collect for a partial delivery: what is due for the trip less the value of the goods that stay behind.
+/// The server sends the value of the whole trip and no price per line, so this is only known for a delivery of a single
+/// line; null otherwise, and the driver works it out from the order.
+double? codForDelivered(Delivery delivery, int deliveredBaseQuantity) {
+  final payment = delivery.payment;
+  if (payment == null || !payment.collectsCash || delivery.items.length != 1) return null;
+  final line = delivery.items.single;
+  final whole = line.deliveredBaseQuantity + line.remainingBaseQuantity;
+  if (whole <= 0) return null;
+  final staying = payment.deliveryValue * (line.remainingBaseQuantity - deliveredBaseQuantity) / whole;
+  final due = payment.amountToCollect - staying;
+  return due <= 0 ? 0 : due.roundToDouble();
+}
+
+/// What [AttemptDraft.problem] says when everything is reported as delivered although part of it was reported damaged.
+const reportedGoodsProblem = 'Có hàng đã báo hư nên không giao hết được. Chọn Giao một phần hoặc Không giao được.';
+const reportedExchangeProblem = 'Hàng mới đã báo hư nên không đổi được. Chọn Không giao được.';
 
 /// What [AttemptDraft.problem] says when a "partial" delivery hands over everything the trip carries.
 const deliveredEverythingProblem = 'Đã giao đủ thì chọn Giao hết.';
@@ -172,12 +225,16 @@ class AttemptDraft {
     this.isExchange = false,
     this.deciderId,
     this.codDue = 0,
+    this.codExpected,
     this.codConfirmed = false,
     this.codAmountText = '',
   });
 
   /// COD order: the cash still to collect on this trip (`payment.amountToCollect`); 0 when nothing is to collect.
   final double codDue;
+
+  /// Partial delivery: the cash due for the goods handed over ([codForDelivered]); null when it cannot be worked out.
+  final double? codExpected;
 
   /// The driver ticked that the cash is in hand.
   final bool codConfirmed;
@@ -187,7 +244,9 @@ class AttemptDraft {
 
   /// Cash is collected with this form: a COD order and goods are handed over.
   bool get collectsCod =>
-      codDue > 0 && (outcome == AttemptOutcome.full || outcome == AttemptOutcome.partial) && items.isNotEmpty;
+      codDue > 0 &&
+      (outcome == AttemptOutcome.full || (outcome == AttemptOutcome.partial && codExpected != 0)) &&
+      items.isNotEmpty;
 
   /// The cash this form reports as collected: all of [codDue] on a full delivery, what was typed on a partial one.
   double? get codAmount {
@@ -245,13 +304,13 @@ class AttemptDraft {
   int _clampPacks(CarriedLine line) {
     final entered = packs[line.line.id] ?? 0;
     if (entered < 0) return 0;
-    return entered > line.maxPacks ? line.maxPacks : entered;
+    return entered > line.deliverablePacks ? line.deliverablePacks : entered;
   }
 
   /// A partial delivery whose counts add up to everything the trip carries: that is a full delivery (the server records
   /// it as one), so the form asks for [AttemptOutcome.full] instead.
   bool get deliversEverything =>
-      outcome == AttemptOutcome.partial && lines.isNotEmpty && lines.every((line) => _clampPacks(line) >= line.maxPacks);
+      outcome == AttemptOutcome.partial && lines.isNotEmpty && !hasReportedGoods(lines) && lines.every((line) => _clampPacks(line) >= line.maxPacks);
 
   /// The first thing that stops the form from being sent, in words for the driver; null when it is complete.
   String? get problem {
@@ -269,6 +328,9 @@ class AttemptDraft {
     if (items.isEmpty) {
       return outcome == AttemptOutcome.partial ? 'Nhập số lượng đã giao.' : 'Lần giao này không mang hàng nào.';
     }
+    if (outcome == AttemptOutcome.full && hasReportedGoods(lines)) {
+      return isExchange ? reportedExchangeProblem : reportedGoodsProblem;
+    }
     // A part means something stays behind: at least one pack is not delivered on this trip.
     if (deliversEverything) return deliveredEverythingProblem;
     if (receiverName.trim().isEmpty) return 'Nhập tên người nhận.';
@@ -280,7 +342,7 @@ class AttemptDraft {
     if (collectsCod) {
       final amount = codAmount;
       if (amount == null || amount <= 0) return 'Nhập số tiền COD đã thu.';
-      if (amount > codDue) return 'Số tiền COD không được vượt quá số cần thu.';
+      if (amount > (codExpected ?? codDue)) return 'Số tiền COD không được vượt quá số cần thu.';
       if (!codConfirmed) return 'Xác nhận đã thu đủ tiền COD trước khi giao hàng.';
     }
     return null;
@@ -361,7 +423,8 @@ class CreateIncidentRequest {
       };
 }
 
-/// The incident form. The lot and the quantity are optional; a quantity only counts together with a lot.
+/// The incident form. The lot is optional; once a lot is named the quantity is needed, or the store and the delivery form
+/// would count nothing as affected.
 class IncidentDraft {
   const IncidentDraft({
     required this.lots,
@@ -396,7 +459,8 @@ class IncidentDraft {
     if (_blank(incidentType)) return 'Chọn loại sự cố.';
     if (description.trim().isEmpty) return 'Mô tả sự cố.';
     final lot = selectedLot;
-    if (lot != null && affectedText.trim().isNotEmpty) {
+    if (lot != null) {
+      if (affectedText.trim().isEmpty) return 'Nhập số lượng bị ảnh hưởng của lô.';
       final quantity = affectedBaseQuantity;
       if (quantity == null || quantity <= 0 || quantity > lot.max) {
         return 'Số lượng phải lớn hơn 0 và không vượt quá ${lot.max} của lô.';

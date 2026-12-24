@@ -582,12 +582,12 @@ void main() {
       await tester.ensureVisible(find.text('Lô bị ảnh hưởng (nếu có)'));
       await choose(tester, 'Lô bị ảnh hưởng (nếu có)', 'Thuốc sâu · lô T2');
 
-      await tester.enterText(find.widgetWithText(TextField, 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất)'), '41');
+      await tester.enterText(find.widgetWithText(TextField, 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất) *'), '41');
       await tester.pump();
       expect(find.text('Số lượng phải lớn hơn 0 và không vượt quá 40 của lô.'), findsOneWidget);
       expect(enabled(tester, submit('Gửi báo cáo sự cố')), isFalse);
 
-      await tester.enterText(find.widgetWithText(TextField, 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất)'), '20');
+      await tester.enterText(find.widgetWithText(TextField, 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất) *'), '20');
       await tester.pump();
       await tester.tap(submit('Gửi báo cáo sự cố'));
       await tester.pumpAndSettle();

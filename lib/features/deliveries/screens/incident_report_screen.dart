@@ -12,8 +12,8 @@ import '../data/proof_photo.dart';
 import '../providers/delivery_detail_providers.dart';
 import '../widgets/proof_photo_field.dart';
 
-/// Tells the store about a problem on the road (a torn bag, a refused delivery, a flat tyre). The lot, the quantity and a
-/// photo are optional; the type and a description are not. A refusal before the goods were handed over is reported here
+/// Tells the store about a problem on the road (a torn bag, a refused delivery, a flat tyre). The lot and a photo are
+/// optional; the type, a description and the quantity of a named lot are not. A refusal before the goods were handed over is reported here
 /// as "Khách từ chối nhận", not as a return.
 class IncidentReportScreen extends ConsumerStatefulWidget {
   const IncidentReportScreen({super.key, required this.deliveryId});
@@ -158,7 +158,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                       onChanged: (_) => setState(() {}),
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
-                        labelText: 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất)',
+                        labelText: 'Số lượng bị ảnh hưởng (đơn vị nhỏ nhất) *',
                         helperText: 'Tối đa ${selectedLot.max} của lô này.',
                       ),
                     ),
