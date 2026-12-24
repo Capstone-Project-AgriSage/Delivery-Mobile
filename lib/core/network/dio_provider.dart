@@ -17,18 +17,20 @@ final sessionManagerProvider = Provider<SessionManager>((ref) {
   return session;
 });
 
-final dioProvider = Provider<Dio>((ref) {
-  final dio = Dio(
-    BaseOptions(
+BaseOptions _options() => BaseOptions(
       baseUrl: Env.apiBaseUrl,
       connectTimeout: const Duration(seconds: 10),
       sendTimeout: const Duration(seconds: 30),
       receiveTimeout: const Duration(seconds: 30),
       headers: {'Accept': 'application/json'},
       contentType: Headers.jsonContentType,
-    ),
+    );
+
+final dioProvider = Provider<Dio>((ref) {
+  final dio = Dio(_options());
+  dio.interceptors.add(
+    AuthInterceptor(session: ref.watch(sessionManagerProvider), dio: dio, refreshDio: Dio(_options())),
   );
-  dio.interceptors.add(AuthInterceptor(session: ref.watch(sessionManagerProvider)));
   if (kDebugMode) {
     // Never log headers (they hold the token) or bodies (they hold passwords).
     dio.interceptors.add(

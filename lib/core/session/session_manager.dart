@@ -53,6 +53,7 @@ class SessionManager extends ChangeNotifier {
 
   SessionStatus _status = SessionStatus.restoring;
   String? _token;
+  String? _refreshToken;
   DateTime? _expiresAt;
   SessionUser? _user;
   String? _message;
@@ -60,6 +61,9 @@ class SessionManager extends ChangeNotifier {
   SessionStatus get status => _status;
   bool get isSignedIn => _status == SessionStatus.signedIn;
   String? get token => _token;
+
+  /// Renews an expired [token]; it changes on every renewal. Null when the session cannot be renewed.
+  String? get refreshToken => _refreshToken;
   DateTime? get expiresAt => _expiresAt;
   SessionUser? get user => _user;
 
@@ -77,8 +81,8 @@ class SessionManager extends ChangeNotifier {
     return !_clock().toUtc().isBefore(expiresAt.subtract(expirySkew));
   }
 
-  /// Reads the stored token. A usable one is held while the app asks the server who it belongs to
-  /// ([completeRestore]); anything else leaves the user signed out.
+  /// Reads the stored token. A usable one, or an expired one that can still be renewed, is held while the app asks
+  /// the server who it belongs to ([completeRestore]); anything else leaves the user signed out.
   Future<void> restore() async {
     final stored = await _store.read();
     if (stored == null) {
@@ -86,8 +90,9 @@ class SessionManager extends ChangeNotifier {
       return;
     }
     _token = stored.accessToken;
+    _refreshToken = stored.refreshToken;
     _expiresAt = stored.expiresAt;
-    if (isExpired) {
+    if (isExpired && _refreshToken == null) {
       await _store.clear();
       _clearMemory();
       _setSignedOut(message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
@@ -105,15 +110,32 @@ class SessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signIn({required String accessToken, required DateTime expiresAt, required SessionUser user}) async {
+  Future<void> signIn({
+    required String accessToken,
+    required DateTime expiresAt,
+    required SessionUser user,
+    String? refreshToken,
+  }) async {
     _token = accessToken;
+    _refreshToken = refreshToken;
     _expiresAt = expiresAt.toUtc();
     _user = user;
     _message = null;
-    await _store.write(StoredSession(accessToken: accessToken, expiresAt: _expiresAt!));
+    await _write();
     _status = SessionStatus.signedIn;
     notifyListeners();
   }
+
+  /// Swaps in the tokens of a renewed session. Does not notify the router: the same user is still signed in.
+  Future<void> renew({required String accessToken, required DateTime expiresAt, required String refreshToken}) async {
+    _token = accessToken;
+    _refreshToken = refreshToken;
+    _expiresAt = expiresAt.toUtc();
+    await _write();
+  }
+
+  Future<void> _write() =>
+      _store.write(StoredSession(accessToken: _token!, expiresAt: _expiresAt!, refreshToken: _refreshToken));
 
   /// Replaces the details of the signed-in user. Does not notify the router: nothing about routing changes.
   void updateUser(SessionUser user) {
@@ -145,6 +167,7 @@ class SessionManager extends ChangeNotifier {
 
   void _clearMemory() {
     _token = null;
+    _refreshToken = null;
     _expiresAt = null;
     _user = null;
   }

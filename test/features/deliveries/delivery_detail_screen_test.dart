@@ -1,6 +1,7 @@
 import 'package:delivery_mobile/features/return_pickups/data/return_pickup_repository.dart';
 import 'package:delivery_mobile/core/network/app_exception.dart';
 import 'package:delivery_mobile/core/widgets/status_badge.dart';
+import 'package:delivery_mobile/core/widgets/section_card.dart';
 import 'package:delivery_mobile/core/widgets/step_progress.dart';
 import 'package:delivery_mobile/core/network/dio_provider.dart';
 import 'package:delivery_mobile/core/theme/app_theme.dart';
@@ -311,6 +312,20 @@ void main() {
 
       expect(find.text('Đã hoàn tất giao hàng cho phiếu này.'), findsOneWidget);
       expect(find.byType(ElevatedButton), findsNothing);
+    });
+
+    testWidgets('the end of a finished slip stays above the system navigation bar', (tester) async {
+      const navBar = 48.0;
+      tester.view.padding = FakeViewPadding(bottom: navBar * tester.view.devicePixelRatio);
+      tester.view.viewPadding = FakeViewPadding(bottom: navBar * tester.view.devicePixelRatio);
+      addTearDown(tester.view.reset);
+      repo.details['d-1'] = detailOf(status: DeliveryStatus.delivered);
+      await pump(tester);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -5000));
+      await tester.pumpAndSettle();
+
+      final screen = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(tester.getRect(find.byType(SectionCard).last).bottom, lessThanOrEqualTo(screen - navBar));
     });
 
     testWidgets('a cancelled slip shows the reason', (tester) async {

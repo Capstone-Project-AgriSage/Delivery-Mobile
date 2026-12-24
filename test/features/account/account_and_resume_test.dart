@@ -6,6 +6,7 @@ import 'package:delivery_mobile/features/auth/data/auth_repository.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_models.dart';
 import 'package:delivery_mobile/features/deliveries/data/delivery_repository.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -60,6 +61,16 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the account page asks for light status bar icons on its dark header', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Tài khoản').last);
+    await tester.pumpAndSettle();
+    final region = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(find
+        .ancestor(of: find.text('Đăng xuất'), matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>))
+        .first);
+    expect(region.value, SystemUiOverlayStyle.light);
+  });
 
   group('coming back to the app', () {
     testWidgets('the overview reads its numbers again', (tester) async {

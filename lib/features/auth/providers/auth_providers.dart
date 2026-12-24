@@ -51,6 +51,7 @@ class AuthController extends AsyncNotifier<void> {
       await ref.read(sessionManagerProvider).signIn(
             accessToken: result.accessToken,
             expiresAt: result.expiresAt,
+            refreshToken: result.refreshToken,
             user: result.user,
           );
     });
