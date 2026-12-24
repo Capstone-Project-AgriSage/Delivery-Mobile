@@ -97,7 +97,9 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
           onRefresh: () => ref.read(deliveryDetailProvider(widget.deliveryId).notifier).reload(),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
+            // Without the action bar the list runs under the system navigation bar, so it leaves that space itself.
+            padding: EdgeInsets.fromLTRB(16, 16, 16,
+                16 + (_bottomBar(data.delivery) == null ? MediaQuery.paddingOf(context).bottom : 0)),
             children: [
               DeliveryMiniMap(delivery: data.delivery),
               _Header(delivery: data.delivery),

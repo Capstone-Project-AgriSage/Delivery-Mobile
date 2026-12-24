@@ -106,6 +106,21 @@ void main() {
     expect(find.text('LIST'), findsOneWidget);
   });
 
+  testWidgets('the last button stays above the system navigation bar', (tester) async {
+    const navBar = 48.0;
+    tester.view.padding = FakeViewPadding(bottom: navBar * tester.view.devicePixelRatio);
+    tester.view.viewPadding = FakeViewPadding(bottom: navBar * tester.view.devicePixelRatio);
+    addTearDown(tester.view.reset);
+    await pump(tester);
+    tester.view.physicalSize = const Size(400, 480) * tester.view.devicePixelRatio; // shorter than the page
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -5000));
+    await tester.pumpAndSettle();
+
+    final screen = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(tester.getRect(find.byKey(const Key('pickup_fail'))).bottom, lessThanOrEqualTo(screen - navBar));
+  });
+
   testWidgets('the driver reports why the goods could not be collected', (tester) async {
     await pump(tester);
     await tester.tap(find.byKey(const Key('pickup_fail')));
