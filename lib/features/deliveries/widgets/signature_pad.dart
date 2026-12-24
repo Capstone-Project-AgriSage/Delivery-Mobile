@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -15,7 +16,9 @@ class SignatureController extends ChangeNotifier {
   Size _size = Size.zero;
 
   List<List<Offset>> get strokes => List.unmodifiable(_strokes);
-  bool get isEmpty => _strokes.every((stroke) => stroke.isEmpty);
+
+  /// A lone dot is a stray touch, not a signature: at least one stroke must have moved.
+  bool get isEmpty => _strokes.every((stroke) => stroke.length < 2);
 
   void _start(Offset point) {
     _strokes.add([point]);
@@ -78,7 +81,17 @@ void _paintStrokes(Canvas canvas, List<List<Offset>> strokes) {
   }
 }
 
-/// The recipient signs with a finger (cash refund of an exchange at home). No package: a GestureDetector feeding a
+/// A drag that belongs to the pad from the first touch. The pad sits in a scrolling form: an ordinary drag would lose
+/// every stroke that starts upwards or downwards to the scroll, and the pad would stay empty.
+class _InkRecognizer extends PanGestureRecognizer {
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
+
+/// The recipient signs with a finger (cash refund of an exchange at home). No package: a gesture recognizer feeding a
 /// CustomPainter, exported with a PictureRecorder.
 class SignaturePad extends StatelessWidget {
   const SignaturePad({super.key, required this.controller, this.enabled = true, this.height = 160});
@@ -106,11 +119,18 @@ class SignaturePad extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: GestureDetector(
+                  child: RawGestureDetector(
                     key: const Key('signature_pad'),
                     behavior: HitTestBehavior.opaque,
-                    onPanStart: enabled ? (d) => controller._start(d.localPosition) : null,
-                    onPanUpdate: enabled ? (d) => controller._extend(d.localPosition) : null,
+                    gestures: {
+                      if (enabled)
+                        _InkRecognizer: GestureRecognizerFactoryWithHandlers<_InkRecognizer>(
+                          _InkRecognizer.new,
+                          (recognizer) => recognizer
+                            ..onStart = ((d) => controller._start(d.localPosition))
+                            ..onUpdate = ((d) => controller._extend(d.localPosition)),
+                        ),
+                    },
                     child: ListenableBuilder(
                       listenable: controller,
                       builder: (context, _) => CustomPaint(

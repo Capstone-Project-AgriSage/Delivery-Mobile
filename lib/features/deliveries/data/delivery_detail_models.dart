@@ -454,6 +454,7 @@ class DeliveryIncident {
     required this.incidentType,
     required this.description,
     required this.status,
+    this.allocationId,
     this.affectedBaseQuantity,
     this.evidenceImageUrl,
     this.resolutionType,
@@ -465,6 +466,9 @@ class DeliveryIncident {
   final String incidentType;
   final String description;
   final String status;
+
+  /// The lot (of a delivery line) the problem is about, when the driver named one.
+  final String? allocationId;
   final int? affectedBaseQuantity;
   final String? evidenceImageUrl;
   final String? resolutionType;
@@ -478,6 +482,7 @@ class DeliveryIncident {
         incidentType: asString(json['incidentType']),
         description: asString(json['description']),
         status: asString(json['status']),
+        allocationId: asStringOrNull(json['allocationId']),
         affectedBaseQuantity: json['affectedBaseQuantity'] == null ? null : asInt(json['affectedBaseQuantity']),
         evidenceImageUrl: asStringOrNull(json['evidenceImageUrl']),
         resolutionType: asStringOrNull(json['resolutionType']),

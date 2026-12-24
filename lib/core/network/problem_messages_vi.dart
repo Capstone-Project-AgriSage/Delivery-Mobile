@@ -65,6 +65,11 @@ final List<_Rule> _rules = [
   _rule(r'returned quantity exceeds', (_) => 'Số lượng trả vượt quá số lượng đã nhận.'),
   // ── Delivery (driver app) ──────────────────────────────────────
   _rule(r"receiver's name and a proof photo are required", (_) => 'Cần nhập tên người nhận và chụp ảnh bằng chứng.'),
+  _rule(r'reported damaged \(open incident\); at most 0 can be handed over',
+      (_) => 'Hàng của lô này đã báo hư nên không giao được. Vui lòng chọn Không giao được.'),
+  _rule(r'(\d+) base units of that lot are reported damaged \(open incident\); at most (\d+) can be handed over',
+      (m) => 'Lô này có ${m[1]} đơn vị đã báo hư, chỉ giao được tối đa ${m[2]}. Vui lòng giảm số lượng.'),
+  _rule(r'COD cash exceeds the', (_) => 'Số tiền COD vượt quá số cần thu cho phần hàng đã giao.'),
   _rule(r'Nothing was delivered: give the failure reason', (_) => 'Vui lòng nhập lý do không giao được.'),
   _rule(r'Only an active member of the store can carry out',
       (_) => 'Chỉ nhân viên đang hoạt động của cửa hàng mới thực hiện được việc giao hàng.'),

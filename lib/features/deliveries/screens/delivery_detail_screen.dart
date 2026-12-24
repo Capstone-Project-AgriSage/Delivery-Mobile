@@ -99,7 +99,7 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             // Without the action bar the list runs under the system navigation bar, so it leaves that space itself.
             padding: EdgeInsets.fromLTRB(16, 16, 16,
-                16 + (_bottomBar(data.delivery) == null ? MediaQuery.paddingOf(context).bottom : 0)),
+                16 + (_bottomBar(data) == null ? MediaQuery.paddingOf(context).bottom : 0)),
             children: [
               DeliveryMiniMap(delivery: data.delivery),
               _Header(delivery: data.delivery),
@@ -128,7 +128,7 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
               _Items(delivery: data.delivery),
               if (data.delivery.exchange case final exchange?) ...[
                 const SizedBox(height: 12),
-                _ExchangeCard(exchange: exchange),
+                _ExchangeCard(exchange: exchange, done: data.delivery.status == DeliveryStatus.delivered),
               ],
               if (data.delivery.attempts.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -142,11 +142,16 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: detail.valueOrNull == null ? null : _bottomBar(detail.requireValue.delivery),
+      bottomNavigationBar: detail.valueOrNull == null ? null : _bottomBar(detail.requireValue),
     );
   }
 
-  Widget? _bottomBar(Delivery delivery) {
+  Widget? _bottomBar(DeliveryDetail detail) {
+    final delivery = detail.delivery;
+    final lines = carriedLines(delivery, detail.incidents);
+    // Goods reported damaged cannot be handed over, so "everything" is no longer an answer.
+    final reported = hasReportedGoods(lines);
+    final exchange = delivery.exchange != null;
     final content = switch (actionFor(delivery)) {
       DeliveryAction.none => null,
       DeliveryAction.waitForStore => const _Notice(
@@ -185,20 +190,35 @@ class _DeliveryDetailScreenState extends ConsumerState<DeliveryDetailScreen> {
             ),
             _LocationSharing(attemptId: delivery.activeAttempt!.id),
             const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: ActionButton(
-                key: const Key('finish-full'),
-                label: delivery.exchange == null ? 'Giao hết' : 'Đã đổi hàng',
-                icon: delivery.exchange == null ? Icons.check_circle_outline : Icons.swap_horiz,
-                onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+            if (reported)
+              Padding(
+                key: const Key('reported-goods'),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  exchange
+                      ? 'Hàng mới đã báo hư nên không đổi được.'
+                      : canDeliverPart(lines)
+                          ? 'Có hàng đã báo hư: chỉ giao phần còn lại.'
+                          : 'Hàng mang theo đã báo hư nên không giao được.',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusWarning, fontWeight: FontWeight.w700),
+                ),
+              )
+            else ...[
+              SizedBox(
+                width: double.infinity,
+                child: ActionButton(
+                  key: const Key('finish-full'),
+                  label: exchange ? 'Đã đổi hàng' : 'Giao hết',
+                  icon: exchange ? Icons.swap_horiz : Icons.check_circle_outline,
+                  onPressed: () => context.push(AppRoutes.deliveryCompletePath(delivery.id, AttemptOutcome.full)),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 // One pack (or none) cannot be split: the driver hands it over or not, so "a part" is not offered.
-                if (delivery.exchange != null || canDeliverPart(carriedLines(delivery))) ...[
+                if (exchange || canDeliverPart(lines)) ...[
                   Expanded(
                     child: ActionButton(
                       key: const Key('finish-second'),
@@ -508,14 +528,17 @@ class _CodCard extends StatelessWidget {
 
 /// One-trip exchange at home: the old goods to take back and how the check works, so the driver knows before knocking.
 class _ExchangeCard extends StatelessWidget {
-  const _ExchangeCard({required this.exchange});
+  const _ExchangeCard({required this.exchange, required this.done});
 
   final DeliveryExchange exchange;
+
+  /// The exchange took place: the card is a record now, no longer instructions.
+  final bool done;
 
   @override
   Widget build(BuildContext context) {
     return _Card(
-      title: 'Đổi hàng — hàng cũ cần nhận lại',
+      title: done ? 'Đổi hàng — hàng cũ đã nhận lại' : 'Đổi hàng — hàng cũ cần nhận lại',
       icon: Icons.swap_horiz,
       count: exchange.oldItems.length,
       child: Column(
@@ -533,18 +556,23 @@ class _ExchangeCard extends StatelessWidget {
                 ],
               ),
             ),
-          const SizedBox(height: 4),
-          Text(
-            'Gọi video cho chủ cửa hàng hoặc nhân viên bán hàng để kiểm tra hàng cũ. Đạt hết thì giao hàng mới và nhận hàng cũ; '
-            'có món không đạt thì không đổi và mang hàng mới về.',
-            style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
-          ),
+          if (!done) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Gọi video cho chủ cửa hàng hoặc nhân viên bán hàng để kiểm tra hàng cũ. Đạt hết thì giao hàng mới và nhận hàng cũ; '
+              'có món không đạt thì không đổi và mang hàng mới về.',
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary),
+            ),
+          ],
           if (exchange.cashAtDoor > 0) ...[
             const SizedBox(height: 6),
             Text(
-              'Khi đổi xong: đưa khách ${formatVnd(exchange.cashAtDoor)} tiền mặt và lấy chữ ký.',
+              done
+                  ? 'Đã đưa khách ${formatVnd(exchange.cashAtDoor)} tiền mặt, có chữ ký.'
+                  : 'Khi đổi xong: đưa khách ${formatVnd(exchange.cashAtDoor)} tiền mặt và lấy chữ ký.',
               key: const Key('exchange-cash'),
-              style: AppTextStyles.bodySmall.copyWith(color: AppColors.statusWarning, fontWeight: FontWeight.w700),
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: done ? AppColors.textSecondary : AppColors.statusWarning, fontWeight: FontWeight.w700),
             ),
           ],
         ],

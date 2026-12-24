@@ -56,6 +56,9 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
 
   /// COD order: the cash collected at the door (typed on a partial delivery) and the driver's confirmation.
   final _codAmount = TextEditingController();
+
+  /// The driver typed the amount themselves: it is no longer filled in from the quantities.
+  bool _codTyped = false;
   bool _codConfirmed = false;
 
   bool get _refused => widget.outcome == AttemptOutcome.refused;
@@ -104,6 +107,19 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     }
   }
 
+  /// The cash due for the packs counted so far on a partial delivery; null when it cannot be worked out.
+  double? _codExpected(Delivery delivery, List<CarriedLine> lines) => widget.outcome != AttemptOutcome.partial
+      ? null
+      : codForDelivered(delivery, lines.fold(0, (sum, line) => sum + (_packs[line.line.id] ?? 0) * line.conversion));
+
+  void _setPacks(Delivery delivery, List<CarriedLine> lines, String lineId, int value) => setState(() {
+        _packs[lineId] = value;
+        // Another quantity is another amount: the driver confirms the cash again.
+        _codConfirmed = false;
+        final expected = _codExpected(delivery, lines);
+        if (expected != null && !_codTyped) _codAmount.text = value > 0 && expected > 0 ? expected.toStringAsFixed(0) : '';
+      });
+
   AttemptDraft _draft(Delivery delivery, List<CarriedLine> lines) => AttemptDraft(
         outcome: widget.outcome,
         lines: lines,
@@ -118,6 +134,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
         isExchange: delivery.exchange != null,
         deciderId: _deciderId,
         codDue: delivery.payment?.collectsCash == true ? delivery.payment!.amountToCollect : 0,
+        codExpected: _codExpected(delivery, lines),
         codConfirmed: _codConfirmed,
         codAmountText: _codAmount.text,
       );
@@ -219,13 +236,13 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
           ? const Center(child: CircularProgressIndicator())
           : delivery.activeAttempt == null
               ? _AttemptOver(onBack: () => context.pop())
-              : _form(delivery),
-      bottomNavigationBar: delivery == null || delivery.activeAttempt == null ? null : _submitBar(delivery),
+              : _form(delivery, detail.requireValue.incidents),
+      bottomNavigationBar: delivery == null || delivery.activeAttempt == null ? null : _submitBar(delivery, detail.requireValue.incidents),
     );
   }
 
-  Widget _form(Delivery delivery) {
-    final lines = carriedLines(delivery);
+  Widget _form(Delivery delivery, List<DeliveryIncident> incidents) {
+    final lines = carriedLines(delivery, incidents);
     final failed = widget.outcome == AttemptOutcome.failed;
     final partial = widget.outcome == AttemptOutcome.partial;
     final exchange = delivery.exchange;
@@ -258,7 +275,7 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
                     _PackRow(
                       line: line,
                       value: _packs[line.line.id] ?? 0,
-                      onChanged: (value) => setState(() => _packs[line.line.id] = value),
+                      onChanged: (value) => _setPacks(delivery, lines, line.line.id, value),
                     )
                   else
                     _CarriedRow(line: line),
@@ -370,10 +387,11 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
             child: _CodCollect(
               payment: codPayment,
               partial: partial,
+              expected: _codExpected(delivery, lines),
               amount: _codAmount,
               confirmed: _codConfirmed,
               enabled: !_busy,
-              onAmountChanged: () => setState(() {}),
+              onAmountChanged: () => setState(() => _codTyped = _codAmount.text.trim().isNotEmpty),
               onConfirmed: (value) => setState(() => _codConfirmed = value),
             ),
           ),
@@ -516,8 +534,8 @@ class _AttemptCompleteScreenState extends ConsumerState<AttemptCompleteScreen> {
     );
   }
 
-  Widget _submitBar(Delivery delivery) {
-    final lines = carriedLines(delivery);
+  Widget _submitBar(Delivery delivery, List<DeliveryIncident> incidents) {
+    final lines = carriedLines(delivery, incidents);
     final draft = _draft(delivery, lines);
     final failed = widget.outcome == AttemptOutcome.failed;
 
@@ -673,6 +691,7 @@ class _CodCollect extends StatelessWidget {
   const _CodCollect({
     required this.payment,
     required this.partial,
+    required this.expected,
     required this.amount,
     required this.confirmed,
     required this.enabled,
@@ -682,6 +701,9 @@ class _CodCollect extends StatelessWidget {
 
   final DeliveryPayment payment;
   final bool partial;
+
+  /// Partial delivery: the cash due for the goods handed over, when the app can work it out.
+  final double? expected;
   final TextEditingController amount;
   final bool confirmed;
   final bool enabled;
@@ -690,7 +712,9 @@ class _CodCollect extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final due = payment.amountToCollect;
+    final whole = payment.amountToCollect;
+    final due = expected ?? whole;
+    final typed = amount.text.replaceAll(RegExp(r'[^0-9]'), '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -701,7 +725,12 @@ class _CodCollect extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(partial ? 'Cần thu tối đa (cả chuyến)' : 'Số tiền cần thu của khách',
+              Text(
+                  !partial
+                      ? 'Số tiền cần thu của khách'
+                      : expected == null
+                          ? 'Cần thu tối đa (cả chuyến)'
+                          : 'Cần thu cho phần đã giao',
                   style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
               const SizedBox(height: 2),
               Text(
@@ -709,6 +738,8 @@ class _CodCollect extends StatelessWidget {
                 key: const Key('cod_amount_due'),
                 style: AppTextStyles.bodyLarge.copyWith(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.statusWarning),
               ),
+              if (expected != null)
+                Text('Cả chuyến: ${formatVnd(whole)}', style: AppTextStyles.bodySmall.copyWith(color: AppColors.textSecondary)),
             ],
           ),
         ),
@@ -740,7 +771,11 @@ class _CodCollect extends StatelessWidget {
             controlAffinity: ListTileControlAffinity.leading,
             value: confirmed,
             onChanged: enabled ? (value) => onConfirmed(value ?? false) : null,
-            title: Text(partial ? 'Tôi đã thu đủ số tiền trên bằng tiền mặt' : 'Tôi đã thu đủ ${formatVnd(due)} tiền mặt'),
+            title: Text(!partial
+                ? 'Tôi đã thu đủ ${formatVnd(whole)} tiền mặt'
+                : typed.isEmpty
+                    ? 'Tôi đã thu đủ số tiền trên bằng tiền mặt'
+                    : 'Tôi đã thu ${formatVnd(double.parse(typed))} tiền mặt'),
           ),
         ),
       ],
@@ -938,7 +973,9 @@ class _PackRow extends StatelessWidget {
                 Text(line.line.productName, style: AppTextStyles.bodyMedium.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(
-                  'Mang theo: ${line.maxPacks} ${line.line.packagingName}',
+                  line.reportedBaseQuantity > 0
+                      ? 'Mang theo: ${line.maxPacks} ${line.line.packagingName} · giao được ${line.deliverablePacks} (đã báo hư)'
+                      : 'Mang theo: ${line.maxPacks} ${line.line.packagingName}',
                   style: AppTextStyles.caption.copyWith(color: AppColors.textSecondary),
                 ),
               ],
@@ -961,7 +998,7 @@ class _PackRow extends StatelessWidget {
             tooltip: 'Tăng',
             iconSize: 34,
             color: AppColors.primary,
-            onPressed: value < line.maxPacks ? () => onChanged(value + 1) : null,
+            onPressed: value < line.deliverablePacks ? () => onChanged(value + 1) : null,
             icon: const Icon(Icons.add_circle),
           ),
         ],
